@@ -50,6 +50,7 @@
     "bin/session-start.test.js": 32,
     "bin/post-tool-use.test.js": 19,
     "bin/user-prompt-submit.test.js": 7,
+    "bin/user-prompt-submit-identity.test.js": 9,
     "bin/ag-hooks.test.js": 41
   },
   "names": {

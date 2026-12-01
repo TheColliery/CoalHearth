@@ -2,13 +2,23 @@
 
 All notable changes to CoalHearth are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow SemVer (the canonical version lives in `.claude-plugin/plugin.json`).
 
-## [Unreleased]
+## [2.9.0] - 2026-12-01
+
+Prompt hook prints only this session's entries, fenced and capped
+
+The plugin dist changes in `bin/user-prompt-submit.js`, `lib/journal-step.js` and `lib/resume-engine.js`. The release carries an `### Added` item (the Kiro V3 hooks snippet), so it is a MINOR release, 2.9.0. The global config write is in `scripts/configure.mjs`, outside the dist; the Kiro snippet, the tests and the docs are repository files, also outside the dist.
 
 ### Added
 - A Kiro V3 hooks snippet, `platform-configs/hooks/kiro-v3-agent-hooks.json`, in the array form the CLI documents for V3. No live Kiro session has run it yet.
 
+### Changed
+- A tool-use payload that carries no session id no longer carries earlier journal entries forward; on that route the journal keeps only the latest step. This binds every platform whose payload carries no id the adapter reads. Antigravity's hook payload carries a `conversationId`, which the adapter reads as the session id.
+
 ### Fixed
 - **The global config is written through a temp file and renamed into place.** It was rewritten in place, so a process killed mid-write left a torn file. A link to the global config is still followed, and the read-only check now runs on the file the link points to. The rewritten file keeps the permission bits of the one it replaces, and a hard link to the old file keeps its old bytes.
+
+### Security
+- The prompt hook prints only this session's own resolved subagent entries. It checks the journal's session id against the session's id, and prints each field inside a fenced block labelled as unverified data, with line breaks made spaces, each field cut to 200 characters and at most 10 entries. A journal written under no session id is no longer carried into a live session's entries.
 
 ## [2.8.21] - 2026-11-27
 

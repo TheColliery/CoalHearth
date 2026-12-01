@@ -81,6 +81,7 @@ const TESTS = [
   'bin/session-start.test.js',
   'bin/post-tool-use.test.js',
   'bin/user-prompt-submit.test.js',
+  'bin/user-prompt-submit-identity.test.js',
   'bin/ag-hooks.test.js',
 ];
 

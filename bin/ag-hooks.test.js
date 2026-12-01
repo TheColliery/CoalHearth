@@ -825,6 +825,7 @@ test('ptu gemini (AfterTool): write_file + replace journaled via the shared norm
   const home = mk();
   try {
     const r1 = run(PTU, cwd, home, JSON.stringify({
+      conversationId: 'conv-1', // the AG identity the adapter keys on (ag-post-tool-use.js)
       tool_name: 'write_file', // Gemini's write tool
       tool_input: { file_path: path.join(cwd, 'src', 'g.js'), content: 'x'.repeat(400) },
     }), null, 'AfterTool');
@@ -834,6 +835,7 @@ test('ptu gemini (AfterTool): write_file + replace journaled via the shared norm
     assert.deepStrictEqual(readJournal(cwd).modifiedFiles, [path.join('src', 'g.js')], 'write_file mapped to a journal step');
 
     const r2 = run(PTU, cwd, home, JSON.stringify({
+      conversationId: 'conv-1',
       tool_name: 'replace', // Gemini's edit tool
       tool_input: { file_path: path.join(cwd, 'h.js'), old_string: 'a', new_string: 'b'.repeat(400) },
     }), null, 'AfterTool');
