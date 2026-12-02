@@ -382,56 +382,74 @@ test('CWK-137 (any OS): the journal is read CONTAINED in its output dir -- a lin
   } finally { restoreIn(); }
 });
 
-// ---- the journal's temp write (class 2): a link planted at `session_handoff.json.<pid>.tmp` was WRITTEN THROUGH ----------
-// The temp name is the pid alone, so it is predictable. A hard link works on any NTFS volume without privilege; the
+// ---- the journal's temp write (class 2): a link planted at the name the next temp will take was WRITTEN THROUGH ----------
+// The temp name is `<target>.<random>.tmp` (r35a C3). Each test holds the names the next calls draw (nextTempNames), so it
+// can plant a link at the exact name a call is about to pick. A hard link works on any NTFS volume without privilege; the
 // symlink variant (what a cloned repo can actually commit) is capability-probed.
-const tempOf = (dir, name = JOURNAL) => path.join(dir, name + '.' + process.pid + '.tmp');
+const PLANT = 'a1a1a1a1a1a1a1a1';
+const FRESH = 'f0f0f0f0f0f0f0f0';
+const STALE = 'b2b2b2b2b2b2b2b2';
+const tempOf = (dir, name = JOURNAL, hex = PLANT) => path.join(dir, name + '.' + hex + '.tmp');
+// lib/repo-fs.js draws the temp name from crypto.randomBytes, through the module object: hold the next names here.
+function nextTempNames(t, hexes) {
+  const crypto = require('node:crypto');
+  const real = crypto.randomBytes;
+  let i = 0;
+  crypto.randomBytes = () => Buffer.from(hexes[Math.min(i++, hexes.length - 1)], 'hex');
+  t.after(() => { crypto.randomBytes = real; });
+}
 
-test('CWK-137: HandoffJournal.save() never writes THROUGH a hard link planted at its temp name', (t) => {
+test('CWK-137: HandoffJournal.save() never writes THROUGH a hard link planted at the name its first temp takes; the retry takes a fresh name', (t) => {
   const dir = mk(t);
   const outside = mk(t, 'ch-cwk137-out-');
   const victim = path.join(outside, 'victim.txt');
   fs.writeFileSync(victim, 'OUTSIDE');
+  nextTempNames(t, [PLANT, FRESH]);
   try { fs.linkSync(victim, tempOf(dir)); } catch { t.skip('hard links not permitted on this volume (' + process.platform + ')'); return; }
   assert.equal(new HandoffJournal({ outputDirectory: dir }, dir).save({ status: 'in_progress', sessionId: 's1' }), true);
   assert.equal(fs.readFileSync(victim, 'utf8'), 'OUTSIDE', 'the file the temp name was linked to is untouched');
-  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, JOURNAL), 'utf8')).sessionId, 's1', 'the journal itself was written');
-  assert.ok(fs.existsSync(tempOf(dir)), 'the pid-named entry is not this call\'s, so it is left in place (r35a C3)');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, JOURNAL), 'utf8')).sessionId, 's1', 'the journal itself was written by the retry');
+  assert.ok(fs.existsSync(tempOf(dir)), 'a name this call did not create is left in place');
   assert.deepEqual(fs.readdirSync(dir).filter((n) => n.endsWith('.tmp') && n !== path.basename(tempOf(dir))), [], 'no temp of its own left behind');
 });
 
-test('CWK-137: atomicWriteJournal (markResumed, the corrupt quarantine) never writes THROUGH a hard link planted at its temp name', (t) => {
+test('CWK-137: atomicWriteJournal (markResumed, the corrupt quarantine) never writes THROUGH a hard link planted at its temp name: the write is refused', (t) => {
   const dir = mk(t);
   const outside = mk(t, 'ch-cwk137-out-');
   const victim = path.join(outside, 'victim.txt');
   fs.writeFileSync(victim, 'OUTSIDE');
+  nextTempNames(t, [PLANT]);
   try { fs.linkSync(victim, tempOf(dir)); } catch { t.skip('hard links not permitted on this volume (' + process.platform + ')'); return; }
-  assert.equal(atomicWriteJournal(dir, JOURNAL, '{"status":"resumed"}'), true);
+  assert.equal(atomicWriteJournal(dir, JOURNAL, '{"status":"resumed"}'), false, 'a name taken by something else refuses the write (one attempt, no retry)');
   assert.equal(fs.readFileSync(victim, 'utf8'), 'OUTSIDE', 'the linked file is untouched');
-  assert.equal(fs.readFileSync(path.join(dir, JOURNAL), 'utf8'), '{"status":"resumed"}');
+  assert.equal(fs.existsSync(path.join(dir, JOURNAL)), false, 'the journal was not written');
+  assert.ok(fs.existsSync(tempOf(dir)), 'a name this call did not create is left in place');
 });
 
-test('CWK-137: a SYMLINK planted at the journal temp name is replaced, never followed (save and atomicWriteJournal)', (t) => {
+test('CWK-137: a SYMLINK planted at the next temp name is never followed (save retries under a fresh name; atomicWriteJournal refuses)', (t) => {
   const dir = mk(t);
   const outside = mk(t, 'ch-cwk137-out-');
   const victim = path.join(outside, 'victim.txt');
   fs.writeFileSync(victim, 'OUTSIDE');
+  nextTempNames(t, [PLANT, FRESH, STALE]);
   if (!link(victim, tempOf(dir), false)) { t.skip('file symlink not permitted on this volume (' + process.platform + ') -- CI-measured on ubuntu/macOS'); return; }
   assert.equal(new HandoffJournal({ outputDirectory: dir }, dir).save({ status: 'in_progress' }), true);
   assert.equal(fs.readFileSync(victim, 'utf8'), 'OUTSIDE', 'save() did not write through the link');
-  assert.ok(link(victim, tempOf(dir, 'other.json'), false));
-  assert.equal(atomicWriteJournal(dir, 'other.json', 'NEW'), true);
+  assert.ok(link(victim, tempOf(dir, 'other.json', STALE), false));
+  assert.equal(atomicWriteJournal(dir, 'other.json', 'NEW'), false, 'atomicWriteJournal refuses a taken name');
   assert.equal(fs.readFileSync(victim, 'utf8'), 'OUTSIDE', 'atomicWriteJournal did not write through the link');
 });
 
-test('CWK-137 (control): a STALE regular temp left by a crashed holder of the same pid does not break the write', (t) => {
+test('CWK-137 (control): a STALE regular temp at the name a call picks costs that one attempt; the next call picks a fresh name and writes', (t) => {
   const dir = mk(t);
-  fs.writeFileSync(tempOf(dir), 'stale half-write');
+  nextTempNames(t, [STALE, FRESH, STALE, FRESH]);
+  fs.writeFileSync(tempOf(dir, JOURNAL, STALE), 'stale half-write');
   assert.equal(new HandoffJournal({ outputDirectory: dir }, dir).save({ status: 'in_progress', sessionId: 's2' }), true);
   assert.equal(JSON.parse(fs.readFileSync(path.join(dir, JOURNAL), 'utf8')).sessionId, 's2');
-  fs.writeFileSync(tempOf(dir, 'o.json'), 'stale half-write');
-  assert.equal(atomicWriteJournal(dir, 'o.json', 'FRESH'), true);
-  assert.equal(fs.readFileSync(path.join(dir, 'o.json'), 'utf8'), 'FRESH');
+  fs.writeFileSync(tempOf(dir, 'o.json', STALE), 'stale half-write');
+  assert.equal(atomicWriteJournal(dir, 'o.json', 'FRESH-BODY'), false, 'the taken name refuses this one attempt');
+  assert.equal(atomicWriteJournal(dir, 'o.json', 'FRESH-BODY'), true, 'the next call picks a fresh name and writes');
+  assert.equal(fs.readFileSync(path.join(dir, 'o.json'), 'utf8'), 'FRESH-BODY');
 });
 
 // ---- the legacy-phantom mop-up (class 3): a DELETE through a repo-planted link --------------------------------------

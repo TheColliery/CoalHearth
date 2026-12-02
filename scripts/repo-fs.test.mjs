@@ -4,6 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { writeRepoFile } from './lib/repo-fs.mjs';
@@ -15,14 +16,18 @@ function sandbox(t) {
   return base;
 }
 
-test('CWK2-069 (a) / r35a C3: a leftover <target>.<pid>.tmp is left exactly as it was; the write succeeds under its own temp name and leaves none of its own', (t) => {
+test('CWK2-069 (a): a file at another temp-shaped name beside the target is left exactly as it was; the write succeeds under its own temp name and leaves none of its own', (t) => {
   const dir = sandbox(t);
   const target = path.join(dir, 'config.json');
-  const leftover = `${target}.${process.pid}.tmp`;
-  fs.writeFileSync(leftover, 'leftover from an earlier holder of this pid');
+  // The name the next call does NOT draw (the draw is held at FRESH below), so this file is never a candidate for this call.
+  const leftover = `${target}.e5e5e5e5e5e5e5e5.tmp`;
+  const real = crypto.randomBytes;
+  crypto.randomBytes = () => Buffer.from('d4d4d4d4d4d4d4d4', 'hex');
+  t.after(() => { crypto.randomBytes = real; });
+  fs.writeFileSync(leftover, 'leftover from an earlier writer');
   writeRepoFile(target, '{"language":"th-TH"}\n', dir);
   assert.equal(fs.readFileSync(target, 'utf8'), '{"language":"th-TH"}\n');
-  assert.equal(fs.readFileSync(leftover, 'utf8'), 'leftover from an earlier holder of this pid', 'a name this call did not make is never removed');
+  assert.equal(fs.readFileSync(leftover, 'utf8'), 'leftover from an earlier writer', 'a name this call did not make is never removed');
   assert.deepEqual(fs.readdirSync(dir).filter((n) => n.endsWith('.tmp') && n !== path.basename(leftover)), [], 'no temp of its own left behind');
 });
 
