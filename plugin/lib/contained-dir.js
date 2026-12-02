@@ -29,7 +29,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 // The house read flags for a repository-named path (O_NONBLOCK: a FIFO at the name cannot block the open).
-const { REPO_READ_FLAGS } = require('./repo-fs.js');
+const { REPO_READ_FLAGS, writeTempExclusive } = require('./repo-fs.js');
 
 // The default folder is the AMENDED PHOENIX #10 EXCEPTION, not a divergence (hooks-safety.md §6, row 10, amended 2026-10-04, UMB-427 ruling 1; an earlier note here called it a
 // divergence, before the amendment). The row lets a hook write under os.tmpdir() and os.homedir()/.claude/, and names a third place: a tool's own project-scoped state folder,
@@ -218,12 +218,15 @@ function selfIgnoreState(gi) {
 function ensureSelfIgnore(dir, stillPinned) {
   const gi = path.join(dir, '.gitignore');
   if (selfIgnoreState(gi) === 'own') return true; // the hot path: one lstat, one bounded descriptor read
-  const tmp = path.join(dir, `.gitignore.${process.pid}.${Date.now().toString(36)}.tmp`);
+  // r35a C3 (T-35a-3): the temp is made by writeTempExclusive (a random name, created exclusive) and is removed only when
+  // this call made it; a name taken by something else is never removed here.
+  let tmp = null;
   try {
-    fs.writeFileSync(tmp, SELF_IGNORE, { flag: 'wx' });
+    tmp = writeTempExclusive(gi, SELF_IGNORE);
     if (!stillPinned()) return false;
     try {
       fs.renameSync(tmp, gi);
+      tmp = null; // renamed into place: nothing of this call's is left to remove
     } catch (_) {
       // On Windows a rename over a .gitignore another writer has open fails (EPERM) even when that writer already put
       // the tool's own bytes there. The rename is not the verdict: the outcome is judged below, and a planted file or a
@@ -233,7 +236,7 @@ function ensureSelfIgnore(dir, stillPinned) {
     // The tool's own file could not be written (a read-only folder, say). The name is judged below: absent keeps the
     // journal usable, a planted name still refuses it.
   } finally {
-    try { fs.unlinkSync(tmp); } catch (_) { /* renamed away, or never created */ }
+    if (tmp !== null) { try { fs.unlinkSync(tmp); } catch (_) { /* never created */ } }
   }
   const state = selfIgnoreState(gi);
   return state === 'own' || state === 'absent';

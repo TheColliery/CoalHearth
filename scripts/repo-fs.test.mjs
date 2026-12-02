@@ -15,14 +15,15 @@ function sandbox(t) {
   return base;
 }
 
-test('CWK2-069 (a): a leftover <target>.<pid>.tmp is replaced, the write succeeds with no stack trace, and no temp is left', (t) => {
+test('CWK2-069 (a) / r35a C3: a leftover <target>.<pid>.tmp is left exactly as it was; the write succeeds under its own temp name and leaves none of its own', (t) => {
   const dir = sandbox(t);
   const target = path.join(dir, 'config.json');
-  const temp = `${target}.${process.pid}.tmp`;
-  fs.writeFileSync(temp, 'leftover from an earlier holder of this pid');
+  const leftover = `${target}.${process.pid}.tmp`;
+  fs.writeFileSync(leftover, 'leftover from an earlier holder of this pid');
   writeRepoFile(target, '{"language":"th-TH"}\n', dir);
   assert.equal(fs.readFileSync(target, 'utf8'), '{"language":"th-TH"}\n');
-  assert.equal(fs.existsSync(temp), false, 'the leftover temp must be consumed by the rename');
+  assert.equal(fs.readFileSync(leftover, 'utf8'), 'leftover from an earlier holder of this pid', 'a name this call did not make is never removed');
+  assert.deepEqual(fs.readdirSync(dir).filter((n) => n.endsWith('.tmp') && n !== path.basename(leftover)), [], 'no temp of its own left behind');
 });
 
 test('CWK2-069 (b): a write that throws after its temp exists rethrows the original error, keeps the old target, and leaves no temp', (t) => {

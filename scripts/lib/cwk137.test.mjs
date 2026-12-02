@@ -396,7 +396,8 @@ test('CWK-137: HandoffJournal.save() never writes THROUGH a hard link planted at
   assert.equal(new HandoffJournal({ outputDirectory: dir }, dir).save({ status: 'in_progress', sessionId: 's1' }), true);
   assert.equal(fs.readFileSync(victim, 'utf8'), 'OUTSIDE', 'the file the temp name was linked to is untouched');
   assert.equal(JSON.parse(fs.readFileSync(path.join(dir, JOURNAL), 'utf8')).sessionId, 's1', 'the journal itself was written');
-  assert.deepEqual(fs.readdirSync(dir).filter((n) => n.endsWith('.tmp')), [], 'no temp left behind');
+  assert.ok(fs.existsSync(tempOf(dir)), 'the pid-named entry is not this call\'s, so it is left in place (r35a C3)');
+  assert.deepEqual(fs.readdirSync(dir).filter((n) => n.endsWith('.tmp') && n !== path.basename(tempOf(dir))), [], 'no temp of its own left behind');
 });
 
 test('CWK-137: atomicWriteJournal (markResumed, the corrupt quarantine) never writes THROUGH a hard link planted at its temp name', (t) => {

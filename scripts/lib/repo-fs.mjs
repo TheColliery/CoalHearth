@@ -7,7 +7,7 @@
 //      or anywhere above the target, that leads outside is REFUSED before anything is created or written. An unresolvable
 //      root fails closed.
 //   1b. (CWK2-037) the folder pin: a link ANYWHERE between the project root and the target's folder is refused even when it leads to another folder inside the project.
-//   2. temp-then-rename (node/runtime.md 5): the bytes go to a per-pid temp created exclusive, then renameSync replaces
+//   2. temp-then-rename (node/runtime.md 5): the bytes go to a random-suffix temp created exclusive, then renameSync replaces
 //      the destination ENTRY. A link planted at the destination (or at the `.bak`) is replaced, never written through. A
 //      failed rename keeps the old file, removes the temp, and never falls back to an in-place write. (CoalMine's
 //      Windows in-place fallback is NOT ported: node/runtime.md 5 forbids it, and a link-following fallback is the hole.)
@@ -120,17 +120,19 @@ export function checkRepoWriteTarget(target, root) {
 // Create the directory, then replace `target` with `content` through a temp. `root` null = no containment (the user's
 // own global config, which dotfile managers legitimately link). `mode`, when given, is applied to the temp BEFORE the rename,
 // so the replacement never sits on the default bits (r29sm: a rename gave a 0600 global config back as 0644).
-// DIVERGENCE from CoalMine 02dff20 (CWK2-069): a leftover `<target>.<pid>.tmp` is REPLACED here (writeTempExclusive, CWK-137 R14), not refused.
+// DIVERGENCE from CoalMine 02dff20 (CWK2-069): the temp is `<target>.<random>.tmp` (writeTempExclusive, CWK-137 R14, r35a C3): a name taken
+// by something else is a failure, never removed. The cleanup below removes only the temp this call made.
 export function writeRepoFile(target, content, root, mode) {
   if (root != null) checkRepoWriteTarget(target, root);
   refuseIfReadOnly(target); // before the folder is made and before the temp exists
   fs.mkdirSync(path.dirname(target), { recursive: true });
-  const temp = `${target}.${process.pid}.tmp`;
+  let temp = null;
   try {
-    writeTempExclusive(temp, content);
+    temp = writeTempExclusive(target, content);
     if (mode !== undefined && mode !== null) fs.chmodSync(temp, mode);
     fs.renameSync(temp, target);
+    temp = null;
   } finally {
-    try { fs.rmSync(temp, { force: true }); } catch { /* best-effort: the rename normally consumed it */ }
+    if (temp !== null) { try { fs.rmSync(temp, { force: true }); } catch { /* best-effort */ } }
   }
 }
