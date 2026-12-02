@@ -68,7 +68,67 @@ import { execFileSync } from 'node:child_process';
 import { gitEnv } from './git-env.mjs';
 
 const EXTERNAL_RE = /^([a-z][a-z0-9+.-]*:|\/\/)/i; // a URI scheme (http:, mailto:, tel:, ...) or protocol-relative `//`
-const LINK_RE = /!?\[[^\]\n]*\]\(([^)\n]+)\)/g;
+// Link extraction is one left-to-right scanner, linear on every input shape. The regex it replaces re-read a label to the next
+// closing bracket from every opening bracket, which is quadratic on a line of brackets. Ported from CoalMine 3.23.9.
+function stripFencedBlocks(text) {
+  return text.replace(/```[\s\S]*?```/g, (m) => '\n'.repeat((m.match(/\n/g) || []).length));
+}
+
+// Fenced blocks and inline code spans are removed for link extraction: a link shown inside a code span is an example, not a claim.
+export function stripCode(text) {
+  return stripFencedBlocks(text).replace(/`[^`\n]*`/g, '');
+}
+
+const isSpace = (c) => /\s/.test(c);
+// `counter`, when given, receives one step per character visit, so a test can count the work instead of reading a clock.
+export function extractLinks(text, counter) {
+  const s = stripCode(text);
+  const n = s.length;
+  const links = [];
+  let steps = 0;
+  let p = 0;
+  while (p < n) {
+    steps++;
+    if (s[p] !== '[') { p++; continue; }
+    let j = p + 1;
+    while (j < n && s[j] !== '[' && s[j] !== ']') { steps++; j++; }
+    if (j >= n || s[j] !== ']' || j + 1 >= n || s[j + 1] !== '(') { p = j; continue; }
+    const d = j + 2;
+    let e = d;
+    let target;
+    if (s[d] === '<') {
+      // Divergence from the CoalMine scanner (named in the commit): an angle-bracket destination may hold spaces, and it ends at its own '>' on the same line.
+      e = d + 1;
+      while (e < n && s[e] !== '>' && s[e] !== '<' && s[e] !== '\n') { steps++; e++; }
+      if (e >= n || s[e] !== '>' || e === d + 1) { p = j; continue; }
+      target = s.slice(d + 1, e);
+      e++;
+    } else {
+      while (e < n && s[e] !== ')' && s[e] !== '[' && s[e] !== ']' && !isSpace(s[e])) { steps++; e++; }
+      if (e === d) { p = j; continue; }
+      target = s.slice(d, e);
+    }
+    let end = -1;
+    if (e < n && s[e] === ')') {
+      end = e + 1;
+    } else if (e < n && (s[e] === ' ' || s[e] === '\t')) {
+      let k = e;
+      while (k < n && (s[k] === ' ' || s[k] === '\t')) { steps++; k++; }
+      if (k < n && (s[k] === '"' || s[k] === "'")) {
+        // A title in double or single quotes, closed by the same character. Divergence from the CoalMine scanner, named in the commit.
+        const quote = s[k];
+        let q = k + 1;
+        while (q < n && s[q] !== quote) { steps++; q++; }
+        if (q + 1 < n && s[q + 1] === ')') end = q + 2;
+      }
+    }
+    if (end < 0) { p = j; continue; }
+    links.push({ text: s.slice(p + 1, j), target });
+    p = end;
+  }
+  if (counter) counter.steps += steps;
+  return links;
+}
 const HEADING_RE = /^(#{1,6})\s+(.+?)\s*#*\s*$/;
 
 // Fence detection, per CommonMark: a fenced code block opens with 3+ BACKTICK or 3+ TILDE
@@ -261,11 +321,7 @@ export function extractCitations(text) {
     }
     const open = fenceOpen(lines[i]);
     if (open) { fence = open; continue; }
-    LINK_RE.lastIndex = 0;
-    let m;
-    while ((m = LINK_RE.exec(lines[i]))) {
-      out.push({ target: parseLinkTarget(m[1]), line: i + 1 });
-    }
+    for (const link of extractLinks(lines[i])) out.push({ target: parseLinkTarget(link.target), line: i + 1 });
   }
   return out;
 }
@@ -311,9 +367,17 @@ export function classifyTrackedIndexResult(r) {
   }
   if (r.status === 0) return { ok: true, stdout: typeof r.stdout === 'string' ? r.stdout : '' };
   const stderrLine = typeof r.stderr === 'string' ? r.stderr.split('\n')[0].trim() : '';
-  // "not a git repository (or any of the parent directories): .git" is git's own, STABLE
-  // wording for "I searched upward from cwd and found no .git at all" -- the ordinary,
-  // GIT_DIR-unset no-repo case, which stays case 1 (degrade). ANY other non-zero exit reads
+  // git has TWO wordings for "I searched upward from cwd and found no .git at all" -- the
+  // ordinary, GIT_DIR-unset no-repo case, which stays case 1 (degrade): "not a git repository
+  // (or any of the parent directories): .git" when the walk reaches the filesystem root, and
+  // "not a git repository (or any parent up to mount point <path>)" (a second stderr line
+  // follows: "Stopping at filesystem boundary (GIT_DISCOVERY_ACROSS_FILESYSTEM not set).")
+  // when the walk stops at a mount boundary, as on a CI runner whose temp directory sits on
+  // its own mount (PR #25, ubuntu: the single-wording classifier read it as case 2 and the
+  // no-repo test exited 1). Both were read from git 2.56's own binary strings, and they are
+  // the only no-repository wordings a plain `ls-files` prints; the sibling "not a git
+  // repository, but the field ..." is an object-data message `ls-files` never prints.
+  // ANY other non-zero exit reads
   // as case 2: a BROKEN GIT_DIR names its OWN bad path instead ("not a git repository:
   // '<path>'", with no "(or any of the parent directories)" clause -- empirically confirmed,
   // see the return), and safe.directory's dubious-ownership refusal is a different message
@@ -321,7 +385,7 @@ export function classifyTrackedIndexResult(r) {
   // context is broken, not merely absent -- text-matching the bare phrase "not a git
   // repository" would have wrongly classified the broken-GIT_DIR case as case 1 too, since
   // that phrase appears in BOTH messages; only the parenthetical distinguishes them.
-  const noRepoFound = /not a git repository \(or any of the parent directories\)/.test(stderrLine);
+  const noRepoFound = /not a git repository \(or any (?:of the parent directories\)|parent up to mount point )/.test(stderrLine);
   return {
     ok: false,
     degrade: noRepoFound,

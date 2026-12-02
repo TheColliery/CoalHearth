@@ -7,6 +7,7 @@ const path = require('node:path');
 const { containedOutputDir, anchorRoot, isOwnedDefaultDir, makePinCheck } = require('./contained-dir.js');
 const { readRepoFileBounded, writeTempExclusive, MAX_JOURNAL_BYTES } = require('./repo-fs.js');
 const { fitJournal } = require('./journal-cap.js');
+const { parseJournal } = require('./journal-depth.js');
 
 const JOURNAL_NAME = 'session_handoff.json';
 const CORRUPT_NAME = 'session_handoff.corrupt.json'; // forensic quarantine (shared with resume-engine.js)
@@ -93,10 +94,13 @@ class HandoffJournal {
     // CWK-137 (R14): the journal sits in a directory a cloned repo can pre-populate, so it is read through
     // lib/repo-fs.js's bounded reader, contained in the output dir (a FIFO, a device, a link out of the dir, a
     // directory or an over-bound file is skipped without being opened or truncated).
+    // 14a (the E2-4 class, READ side): the reader re-resolves realpath(root) at read time, so a folder swapped for a link aimed anywhere makes `root` itself the link's target and the read follows
+    // it. The pin every write and delete asks (since 08c) is asked before this read too: a refused read returns nothing, and nothing is quarantined.
+    if (!this._pinned()) return null;
     const raw = readRepoFileBounded(path.join(this.outputDir, JOURNAL_NAME), this.outputDir, MAX_JOURNAL_BYTES);
     if (raw === null) return null;
     try {
-      const data = JSON.parse(raw);
+      const data = parseJournal(raw);
       return data && typeof data === 'object' && !Array.isArray(data) ? data : null;
     } catch (_) {
       return null;
@@ -170,6 +174,37 @@ class HandoffJournal {
   }
 
   /**
+   * The re-check a SessionStart act on the journal needs (T-29jw-1, T-29jw-2): `act` runs under
+   * THIS journal's own lock (the one every writer holds, updateUnderLock's), and only when `holds`
+   * says the journal as it stands NOW is still the one the caller decided from. The re-read is the
+   * same bounded, contained reader every writer uses (readRepoFileBounded: a FIFO, a device, a link
+   * out of the folder or an over-bound file reads as absent), so `now` is null for a journal that is
+   * absent or refused. A refused pin, a journal that changed, or an act that throws leaves the journal
+   * as it is and answers false. Residue, named: _acquireLock degrades to lock-free after LOCK_WAIT_MS,
+   * so a writer that holds the lock longer still leaves a window; the re-read narrows that window, it
+   * does not close it.
+   * @param {() => boolean} pinned the caller's pin check: asked before the re-read, the same way the detect read asks it.
+   * @param {(now: string|null) => boolean} holds true while the journal is still the one decided from.
+   * @param {() => boolean} act the write or delete; its own pin checks stay where they are.
+   * @returns {boolean} whether act ran and answered true.
+   */
+  actIfJournalHolds(pinned, holds, act) {
+    if (!this.outputDir) return false; // fail-closed: no contained dir -> nothing to act on
+    if (typeof pinned === 'function' && !pinned()) return false; // the re-read is a read through the folder: the pin is asked first
+    const release = this._acquireLock();
+    try {
+      const now = readRepoFileBounded(path.join(this.outputDir, JOURNAL_NAME), this.outputDir, MAX_JOURNAL_BYTES);
+      if (typeof pinned === 'function' && !pinned()) return false; // a folder swapped while the re-read ran: its bytes are not the ones decided from
+      if (!holds(now)) return false;
+      return act() === true;
+    } catch (_) {
+      return false; // fail-silent: a throwing act leaves the journal as it is
+    } finally {
+      release();
+    }
+  }
+
+  /**
    * Like load(), but a CORRUPT (present-but-unparseable) journal is QUARANTINED to
    * session_handoff.corrupt.json (preserving the bytes) before returning null — so the RMW
    * starts fresh WITHOUT destroying the forensic evidence (H2; mirrors ResumeEngine._quarantine,
@@ -180,10 +215,11 @@ class HandoffJournal {
     if (!this.outputDir) return null;
     // CWK-137 (R14): bounded, contained read (see load()). Absent, refused or over-bound -> null: a fresh start, and
     // nothing is quarantined, because only a PRESENT, in-bound, unparseable journal is "corrupt".
+    if (!this._pinned()) return null; // 14a: the pin is asked before the read, as in load(); a refused read is a fresh start that reads nothing and quarantines nothing
     const raw = readRepoFileBounded(path.join(this.outputDir, JOURNAL_NAME), this.outputDir, MAX_JOURNAL_BYTES);
     if (raw === null) return null;
     try {
-      const data = JSON.parse(raw);
+      const data = parseJournal(raw);
       return data && typeof data === 'object' && !Array.isArray(data) ? data : null;
     } catch (_) {
       // corrupt: preserve the bytes aside (atomic), then start fresh. save() overwrites the
@@ -222,6 +258,7 @@ class HandoffJournal {
     if (!this.outputDir) return noop;
     const lockPath = path.join(this.outputDir, LOCK_NAME);
     const deadline = Date.now() + LOCK_WAIT_MS;
+    let vanished = 0; // vanished-lock retries this acquire took (see the ENOENT branch below)
     for (;;) {
       // 08c unit 2 FIXBACK 1 (INSPECT LOW-1): the pin is asked at the top of EVERY iteration, not once before the loop -- the poll can run for LOCK_WAIT_MS, and a later create
       // would otherwise write the lock file through a folder swapped since. A refused pin returns lock-free; the save that follows refuses on the same pin.
@@ -254,7 +291,13 @@ class HandoffJournal {
             // stat/steal failure (EPERM/EBUSY under contention on Windows) used to `continue` here with no
             // deadline check and no sleep -- an unbounded full-CPU spin in a synchronous hook. It now falls
             // through to the bounded poll below, like every other contention branch.
-            if (statErr && statErr.code === 'ENOENT') continue;
+            // The first vanished-lock retry is immediate: the holder released between our create and our stat, so the lock is free now. A
+            // repeat in the same acquire is a stand-in, a link at the lock name that points nowhere, so it pauses one poll, as the
+            // contention path does: one stat per poll, not a spin. Past the deadline the bounded exit below takes it.
+            if (statErr && statErr.code === 'ENOENT' && Date.now() < deadline) {
+              if (vanished++ > 0) this._sleepSync(LOCK_POLL_MS);
+              continue;
+            }
           }
         }
         // EPERM, or a live (non-stale) EEXIST holder: someone else has it -> poll.

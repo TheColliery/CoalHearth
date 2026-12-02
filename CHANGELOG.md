@@ -2,6 +2,251 @@
 
 All notable changes to CoalHearth are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow SemVer (the canonical version lives in `.claude-plugin/plugin.json`).
 
+## [2.9.0] - 2026-12-01
+
+Prompt hook prints only this session's entries, fenced and capped
+
+The plugin dist changes in `bin/user-prompt-submit.js`, `lib/journal-step.js` and `lib/resume-engine.js`. The release carries an `### Added` item (the Kiro V3 hooks snippet), so it is a MINOR release, 2.9.0. The global config write is in `scripts/configure.mjs`, outside the dist; the Kiro snippet, the tests and the docs are repository files, also outside the dist.
+
+### Added
+- A Kiro V3 hooks snippet, `platform-configs/hooks/kiro-v3-agent-hooks.json`, in the array form the CLI documents for V3. No live Kiro session has run it yet.
+
+### Changed
+- A tool-use payload that carries no session id no longer carries earlier journal entries forward; on that route the journal keeps only the latest step. This binds every platform whose payload carries no id the adapter reads. Antigravity's hook payload carries a `conversationId`, which the adapter reads as the session id.
+
+### Fixed
+- **The global config is written through a temp file and renamed into place.** It was rewritten in place, so a process killed mid-write left a torn file. A link to the global config is still followed, and the read-only check now runs on the file the link points to. The rewritten file keeps the permission bits of the one it replaces, and a hard link to the old file keeps its old bytes.
+
+### Security
+- The prompt hook prints only this session's own resolved subagent entries. It checks the journal's session id against the session's id, and prints each field inside a fenced block labelled as unverified data, with line breaks made spaces, each field cut to 200 characters and at most 10 entries. A journal written under no session id is no longer carried into a live session's entries.
+
+## [2.8.21] - 2026-11-27
+
+The journal is acted on only while it still holds the bytes read.
+
+The journal lock waits up to 500 ms; past that the act runs without it, so the re-read narrows that window and does not close it.
+
+The plugin dist changes in `bin/ag-pre-invocation.js`, `bin/session-start.js`, `lib/handoff-journal.js` and `lib/resume-engine.js`, so this is a PATCH release. The re-copied link checker, the tests and the documentation are repository files, outside the dist.
+
+### Fixed
+- **The corrupt-journal quarantine and the resume mark act only while the journal still holds the bytes SessionStart read.** Before, both were decided from a read taken outside the lock the journal's writers hold, so a journal another session wrote in between could be deleted, or overwritten with a stale copy. Now both run under the journal's own lock and are refused when the journal has changed. The lock gives up after 500 ms and the act then runs lock-free, so the re-read narrows that window without closing it. — test: `lib/resume-engine-relock.test.js`
+
+### Changed
+- The front-door link checker is re-copied from the org canon. A github.com repository, account or file link that stays 5xx is now asked of the REST API with the workflow's read-only token; only a 2xx or a 404 there replaces the result.
+- The docs say what the reader, the checker and the journal lock do now, and name Kiro as the CLI wherever the hook wiring is meant.
+- The SessionStart note for a resume mark that could not be written now names both causes: the write failed, or the journal changed since it was read.
+
+## [2.8.20] - 2026-11-22
+
+Link identity taken from the checked path; the inode-0 limit is stated.
+
+The plugin dist changes in `lib/repo-fs.js` only, so this is a PATCH release. `scripts/` and the tests are repository scripts, outside the dist.
+
+### Fixed
+- **A link's identity is taken from the path the check admitted, never from a second stat.** Before, a link could be re-pointed between the containment check and the identity read, so the reader could read a file the check had not admitted. The path is now resolved once, and the identity is taken from that resolved path. — test: `lib/repo-fs-linkretarget.test.js`
+- **A plain file's identity is taken after the folder walk, and the folder-swap limit is stated.** The identity is taken after the folder walk and the realpath check, not at the first lstat, which narrows the window for a folder swapped out and back in. A folder swapped with exact timing between the check and the open can still hand the reader another file; no Node call closes that on Windows or macOS. — test: `lib/repo-fs-t82.test.js`
+
+### Changed
+- SECURITY.md states the inode-0 limit: where a filesystem reports inode 0, the reader's inode compare is skipped and only the device compare applies, so a same-device swap is not caught there.
+
+## [2.8.19] - 2026-11-22
+
+Reader checks the opened file; read-only legacy config stays read-only.
+
+The plugin dist changes in `lib/repo-fs.js` only, so this is a PATCH release. `scripts/configure.mjs` and its test are repository scripts, outside the dist.
+
+### Fixed
+- **The reader compares the opened file's device and inode with the ones it checked.** Before, the read did not check that the file it opened was the file it had checked, so a file swapped in between could be read in its place. The reader now refuses a swapped file. — test: `lib/repo-fs-toctou.test.js`
+
+### Changed
+- The migration keeps a read-only legacy config read-only when it moves the file aside, and its Migrated line says `read-only as it was`.
+
+## [2.8.18] - 2026-11-22
+
+Read-only config refused by name; icon moved to plugin root.
+
+The plugin dist changes in `icon.png` (moved from `.claude-plugin/icon.png` to the plugin root) and in `.claude-plugin/plugin.json` (the `icon` key now reads `./icon.png`), so this is a PATCH release. `scripts/configure.mjs` and the test runner are repository scripts, outside the dist.
+
+### Fixed
+- **`scripts/configure.mjs` refuses a read-only config or backup by name.** Before, a read-only config or `<legacy>.bak` was not refused up front by name. Now a read-only config, a read-only `<legacy>.bak` the migration would replace, and a target that cannot be inspected are refused before anything is written: a `FAIL` line names the file, the file is left as it was, and the run exits 1. — test: `scripts/configure-readonly.test.mjs`
+
+### Changed
+- The plugin icon moves to the plugin root, `icon.png`, where the vendor's plugin reference places the listing image; the `icon` key follows. The `.claude-plugin/icon.png` of 2.8.17 is gone from the dist.
+- The test runner prints a `TIME <file>: <s> s` line for the pinned test files too, not only for the rest.
+- The secret scanner and its gate are re-copied from the org canon (`scripts/lib/secret-scan.mjs`, `scripts/secret-gate.mjs` and its test).
+
+## [2.8.17] - 2026-11-21
+
+Legacy config kept as a backup, not deleted; plugin icon added.
+
+The plugin dist changes in `.claude-plugin/plugin.json` (a new `icon` key), `.claude-plugin/icon.png` (new) and `assets/logo.svg` (replaced), so this is a PATCH release. `scripts/configure.mjs` and the test runner are repository scripts, outside the dist.
+
+### Fixed
+- **The config migration no longer deletes the legacy config.** Severity HIGH: before, `scripts/configure.mjs` read the legacy project config, wrote the new one, then deleted the legacy file on the strength of that earlier read, so an edit made in between was in neither file and the run reported success. Now the legacy file is moved aside with one rename to `<legacy path>.bak`, and nothing is removed. An earlier `.bak` is replaced and the run says so. A git-tracked legacy file is moved too; the run prints the `git add -A -- <path>` line that records its removal. The backup is yours to keep or delete. — test: `scripts/configure-migrate.test.mjs`
+
+### Changed
+- **A plugin icon.** `.claude-plugin/plugin.json` names `./.claude-plugin/icon.png` as its icon. Claude Code does not read that key; the listing in Anthropic's plugin directory does. The Antigravity manifest's `logo` still names `assets/logo.svg`, which is the replaced file.
+- The test runner prints one `TIME <file>: <s> s` line per test file before its summary, so CI can bound each file.
+- The secret scanner and its gate are re-copied from the org canon (`scripts/lib/secret-scan.mjs`, `scripts/secret-gate.mjs` and its test).
+
+## [2.8.16] - 2026-11-14
+
+The update command no longer names an agent configuration path.
+
+The plugin dist changes in `commands/update.md` only, so this is a PATCH release. No code or setting changes.
+
+### Fixed
+- **The update command's Antigravity note names the user-wide plugins folder by description, not by its path.** A SkillSpector finding read the literal agent configuration path in that command file, which an agent follows as an instruction. The measured facts are unchanged, and the README's Antigravity section still gives the exact path.
+
+## [2.8.15] - 2026-11-14
+
+The Antigravity marker sweep and the measured hook fires are now stated correctly in the docs.
+
+The plugin dist changes in `commands/update.md` only, so this is a PATCH release. The root README also changes, outside the plugin. No code or setting changes.
+
+### Fixed
+- **The Antigravity known-limits note and the update command now state the marker sweep and the measured hook fires.** The known-limits note said the once-per-session markers are never removed by the hook, which has been false since 2.8.14. It now states the seven-day sweep and what it leaves. The update command said whether the hooks fire from the installed folder was not measured. It now states the measured fires on agy 1.4.10, 1.4.12 and 1.5.9, and what is not shown.
+
+## [2.8.14] - 2026-11-12
+
+The Antigravity once-per-session marker is swept after seven days.
+
+The plugin dist changes in `bin/ag-pre-invocation.js`, so this is a PATCH release. No setting changes.
+
+### Fixed
+- **The Antigravity once-per-session marker is now removed after seven days.** Each new Antigravity conversation writes one marker file in the OS temporary folder, and nothing removed it, so the markers accumulated, one small file per conversation. When a new conversation writes its marker, its first call also removes this folder's own regular `ag-resume-<hash>.marker` files older than seven days. It never removes a link, a folder, a file of another name, or the marker just written. What it does not reach: a marker younger than seven days stays until a later conversation finds it old; a machine where no new Antigravity conversation starts runs no sweep; the config-only ports write no marker, so there is nothing for them to sweep. The age is counted from when the marker was written, so an Antigravity conversation still open after seven days can lose its marker to another conversation's sweep, and its next call then shows the recovery block once more.
+
+## [2.8.13] - 2026-11-07
+
+The `.gitignore` read in the journal folder no longer blocks on a FIFO.
+
+The plugin dist changes in `lib/contained-dir.js`, so this is a PATCH release. The test and the repository tooling changes are not in the plugin.
+
+### Security
+- **Erratum for `[2.8.12]`: its summary says the journal folder's `.gitignore` is always the tool's own, and that is not true where the tool cannot create the file at all.** On a read-only folder, the tool writes no `.gitignore` there, the journal stays on, and nothing is planted to defeat it. The rest of the 2.8.12 entry stands.
+
+### Fixed
+- **A `.gitignore` at the journal folder's name that is a FIFO no longer blocks the hook.** The read of that file opened it without the non-blocking flag, so a FIFO at the name made the hook wait until the host killed it. The read now uses the same flags as every other repository-named read, with a link refused where the platform allows. A FIFO at the name is replaced by the tool's own file, as any other planted file is, so the folder stays usable.
+
+### Changed
+- **A test now covers a journal folder swapped for a link at the third pin check, which is refused.** The test covers the pin asked again just before the rename.
+- **The release-notes, wave-run and release-shape scripts and their tests are re-copied from the org canon, and the test runner names each skipped test.** Repository tooling only.
+
+## [2.8.12] - 2026-11-07
+
+The journal folder's `.gitignore` is always the tool's own.
+
+The plugin dist changes in `lib/contained-dir.js` and `bin/ag-pre-invocation.js`, so this is a PATCH release.
+
+### Security
+- **The journal folder's `.gitignore` is now the tool's own, never a file a cloned repository placed there.** The journal folder holds the recovery journal: the goal, the checklist, file paths and constraint text. The tool writes a `.gitignore` containing `*` beside the journal so that these files stay out of version control. Before this release, a `.gitignore` already present at that place was kept, even when it was empty or let the journal files show as untracked, so the user could commit the journal without noticing. Now a `.gitignore` that is not exactly the tool's own is replaced by it. If the replacement cannot be made, for example because a folder sits at that name, the journal is off for that session and the existing warning shows. Affected: every release from 2.1.1 through 2.8.11. Fixed in 2.8.12. Residual: a clone that tracks `.claude/coalhearth/session_handoff.json` shows that file as modified. That change is visible in `git status`; it is not hidden.
+
+### Changed
+- **The Antigravity hook's once-per-session marker file is now created owner-only (`0600`).** This hardens the marker folder check of 2.8.11: no group or other permission bit is ever set on the marker file.
+
+## [2.8.11] - 2026-11-07
+
+The Antigravity marker folder is used only when it is the user's own and closed to other users.
+
+The plugin dist changes in `bin/ag-pre-invocation.js`, so this is a PATCH release. The release-notes script is the room's own tooling and is not in the plugin.
+
+### Security
+- **The Antigravity hook's once-per-session marker can no longer be planted to suppress the recovery block.** Two shapes did it, both on a multi-user POSIX system: a marker file for the session planted in the shared temporary folder, and a file or a folder open to other users sitting at the marker folder's name, which the hook read as "this session already ran". Affected: Antigravity users, from 1.3.0 through 2.8.10 (1.3.0 kept the marker straight in the temporary folder; from 1.3.1 it sits in a folder of its own). Now the hook uses the marker folder only when it is the user's own and closed to other users, and when it cannot use the folder it emits the recovery block with the may-repeat note. Windows gives each user a temporary folder of their own, so the attack there needs a shared one. Fixed in 2.8.11.
+
+### Changed
+- **The release-notes script and its test are re-copied from the org canon.** Repository tooling only; the plugin is unchanged apart from the item above.
+
+## [2.8.10] - 2026-11-05
+
+The plugin gains its own README, and two install routes are measured.
+
+The plugin dist gains `README.md` and no code changes, so this is a PATCH release. The root README's install lines now report what the two other install routes do, measured on 2026-11-05.
+
+### Changed
+- **The plugin's own README (`plugin/README.md`), built from `plugin-src/README.md`.** It describes what the hooks run, what they read, write and delete, what is sent (nothing from the hooks), the data handling, and the example uses.
+- **The README's install lines for the `npx skills` and APM routes, measured 2026-11-05.** The `npx skills` route installs nothing, because CoalHearth ships no `SKILL.md`. The APM route gives the two commands and writes the hook entries without running them.
+
+## [2.8.9] - 2026-11-01
+
+The resume clean-up removes a worker folder only when a registry names it.
+
+The plugin dist changes in `lib/resume-engine.js` and `lib/load-config.js`, so this is a PATCH release. The link-check scanner and the test changes are the room's own tooling.
+
+### Fixed
+- **The 2.8.7 lock note the entry omitted: a repeated vanish within the wait pauses one poll between attempts.** The shipped code in 2.8.7 does this; the retry after a lock file vanishes runs at once the first time, and a repeat within the wait waits one poll before the next attempt. — test: lib/handoff-lock.test.js
+- **The resume clean-up no longer removes a leftover worker folder or probe file on the journal's word alone.** Before: a resume removed a worker folder or a probe file in the project whenever the journal marked the session interrupted. Now such an entry is removed only when a registry in the user's config home (`coal/coalhearth/owned-artifacts.json`) names it. No shipped code creates a worker folder or a probe file, so nothing is removed until a creator is built. — test: lib/read-pin.test.js
+
+## [2.8.8] - 2026-10-30
+
+An Antigravity manifest and logo now ship with the plugin.
+
+The root `plugin.json` carries the fields Antigravity reads for the plugin's listing, and the plugin ships its logo. The Claude Code route and its hooks are unchanged. The plugin dist changes in `plugin.json`, `assets/` and the version string; the new test is the room's own tooling.
+
+### Changed
+- **The Antigravity manifest carries its listing fields and a logo.** The root `plugin.json` now has `displayName`, `description`, `version`, `logo` and `author`, and the logo ships as `plugin/assets/logo.svg`. Antigravity's validator reads the built plugin with no missing-logo note; it still reports the `commands` entry and the `hooks/hooks.json` entry it reported before, because those files are part of the Claude Code route. — test: scripts/agy-validate.test.mjs
+
+## [2.8.7] - 2026-10-29
+
+Parsing stays bounded on malformed input, and remote paths go unread.
+
+Five reads that could run long on unusual input now finish in bounded time: the JSONC strip of the config, the journal's nesting, the lock's retry, and the checklist and constraint line matches. The session-start recovery block also no longer checks a transcript path that is not on this machine. The plugin dist changes in `lib/` and the version string; the new tests and the test roster are the room's own tooling.
+
+### Security
+
+- **A config with many unclosed comment or string openers no longer slows the hooks.** Before: the JSONC strip rescanned to the end of the input for each unclosed opener, so a 48 KB input took about 208 ms (unclosed block openers), 606 ms (unclosed string escapes) or 1.43 s (a backslash at the end of the input) to strip. The strip now runs in linear time: the same inputs take under 2 ms (best of three runs), and a malformed config still fails to parse. — test: scripts/lib/jsonc-linear.test.mjs
+- **The session-start recovery block no longer checks a transcript path that is not on this machine.** Before: the block called stat on the recorded transcript path whatever its form, so a path on another machine was looked up there. Now only an absolute local path is checked; a relative path or a path on another machine is not checked, and it never raises the transcript-gone note. — test: lib/resume-engine.test.js
+- **A journal nested past eight levels is treated as unreadable.** Before: the journal reader parsed any depth. Now a deeper journal is refused at the read and handled as an unparseable one, and the resume mark is written without indentation: 278 bytes against 430 for the realistic journal. — test: lib/journal-depth.test.js
+- **The checklist, heading and constraint line matches stay linear on long lines.** Before: a 32 KB line took about 1.7 s to match in the checklist reader, 1.4 s in the heading reader, 3.1 s with tabs and a lone carriage return, and 2.5 s in the constraint reader. Now a 1 MB line matches in under 14 ms. A checklist line whose text is only whitespace no longer adds an empty checklist item or an empty next step. — test: lib/state-snapshot-linear.test.js
+
+### Fixed
+
+- **The lock's retry for a vanished lock file stops at its deadline.** Before: the retry could keep going past the lock wait when the lock file kept disappearing. Now it gives up at the deadline and takes the existing bounded exit. — test: lib/handoff-lock.test.js
+
+### Changed
+- **Internal — the maintainer gate reads the project config within the same 1 MiB bound as the hooks.** `scripts/verify.mjs` refuses an over-size config with a named reason instead of reading it unbounded.
+- **Internal — the scanner and its test are re-copied** (`scripts/lib/secret-scan.mjs` and `scripts/secret-scan.test.mjs`, from Bankfire `71f71ae`), and the test roster names them.
+
+## [2.8.6] - 2026-10-20
+
+A link at a project entry is now honored only in the entry's own folder.
+
+The plugin dist changes in `lib/repo-fs.js` and the version string; the new test cases and the test floor are the room's own tooling.
+
+### Security
+
+- **A file link at a project entry no longer hands another folder's file to the reader** *(shipped: `lib/repo-fs.js`)*. This is the entry-level half of CWK2-026, the E2-4 class (a link in a project path that the reader follows to somewhere the repository chose); 2.8.5 closed the folder-chain half. Until now `repoEntryInfo` honored a file symlink at a project entry (the project config, the journal file, `AGENTS.md`, `task.md`) whenever its real path stayed anywhere inside the project, so a cloned repository could have the reader take a file from another folder through a config name or through `AGENTS.md`. Now, under a project root, a link is honored only when its target lies in the entry's own folder (`path.dirname(realpath(entry))` equals `realpath(path.dirname(entry))`, both sides through `fs.realpathSync.native`). Any other link is refused wherever it points, a target in another folder of the project included, and a chain is judged by its final target. A same-folder link still reads (for example `AGENTS.md` to `CLAUDE.md` at the root, or `coalhearth.json` to `other.json` beside it), and a plain file is unaffected. The user's own home files (the global config and the update stamp) are read with no root and follow links as before. Affected: every release before this one, read in the code, not run on the old tags. Through v2.6.0 the entries were read with a plain `fs.readFileSync` that follows any link (for example `v2.6.0:lib/state-snapshot.js` read `task.md` and `AGENTS.md` that way; SECURITY.md classes 1 to 4 cover the link that leaves the project); from v2.6.1 to v2.8.5 `repoEntryInfo` honored any target inside the project (the rule arrived in commit `f678ca3`, first contained in v2.6.1); the new cases were run with an injected link on Windows 11 with Node 24.19, and the real file-symlink twins of the same cases skip on that volume and run on the project's Linux and macOS CI legs. Fixed in commit `587371e`. The new cases in `lib/folder-pin.test.js` — test: "CWK2-026 entry rule: a file link at the project root whose target is in ANOTHER folder inside the project is refused, never read", "CWK2-026 entry rule: a file link at the config path whose target is in ANOTHER folder inside the project is refused, never read", "CWK2-026 entry rule: a chain whose first hop stays in the folder but whose final target is in another folder is refused", "CWK2-026 entry rule: a file link pointing OUTSIDE the project is refused (kept: green before and after)", "CWK2-026 entry rule: a plain file and a plain folder chain are read as before", "CWK2-026 entry rule: a same-folder link at the project root (AGENTS.md -> CLAUDE.md) is still read", "CWK2-026 entry rule: a same-folder link at the config path (coalhearth.json -> other.json beside it) is still read", and the five injected-link twins that run on every volume: "CWK2-026 entry rule (injected link): a link at the project root to a file in ANOTHER folder inside the project is refused", "CWK2-026 entry rule (injected link): a link at the config path to a file in ANOTHER folder inside the project is refused", "CWK2-026 entry rule (injected link): a link pointing OUTSIDE the project is refused", "CWK2-026 entry rule (injected link): a same-folder link at the project root (AGENTS.md -> CLAUDE.md) is still read", "CWK2-026 entry rule (injected link): a same-folder link at the config path (coalhearth.json -> other.json beside it) is still read".
+- **A named residual: the config read and the `configure.mjs` write are each a check followed by an open or write.** The project-config read and the `scripts/configure.mjs` write each ask the folder check first and open or write afterwards, so a local process that swaps a just-checked folder for a link in between can have the config read from another place (bounded to a regular file) or the config file or its `.bak` landed outside the project; the check narrows the window and does not close it (`SECURITY.md`, class 7). This is reasoning from the code, not a measured result. — test: none (a documented limit, nothing measured).
+
+## [2.8.5] - 2026-10-16
+
+A link at a project config folder is now refused wherever it points.
+
+The plugin dist changes in `lib/repo-fs.js` and the version string; the new tests, the write guard in `scripts/lib/repo-fs.mjs` (a repo script, not part of the dist) and the test roster are the room's own tooling.
+
+### Security
+
+- **A link planted at a folder above the project config no longer redirects the config read or the `configure.mjs` write** *(shipped: `lib/repo-fs.js`; repo script: `scripts/lib/repo-fs.mjs`)*. A cloned repository could carry a directory link (a Windows junction or a POSIX symlink) at `.claude`, at `.claude/coal`, or at the same folders under `.agents` or `.gemini`, aimed at another folder of the same project. The reader asked only that the config file's real path lie inside the project, so `loadConfig` read the `coalhearth.json` found in that other folder, and `scripts/configure.mjs` wrote the config and its `.bak` there. A link aimed outside the project was already refused (2.6.1). Fix: `folderChain` in `lib/repo-fs.js` examines every folder between the project root and the file with `lstat` and refuses a link at any of them, wherever it points; the read and the write guard both ask it. The project root itself is not walked, so a project opened through a linked path still reads its own files; a folder that does not exist yet ends the check as plain; a folder that cannot be examined is refused. A file link at a config name inside the project is still honored when its target is a regular file inside the project: it can only point at another file of the same repository, which the repository could carry at the config path itself, and `configure.mjs` replaces such a link when it writes, never writing through it. Affected: every tag from v2.2.0 through v2.8.4 for the config read, and from v2.5.0 for `configure.mjs` (through v2.6.0 the same read and write followed any link; from v2.6.1 a link that stays inside the project), read in the code of each tag; the behavior was run on the v2.8.4 line only. Verified on Windows 11 with Node 24.19 with a junction at `.claude` and at `.claude/coal`; the POSIX symlink legs run on the CI legs. A link swapped in between the check and the open or write is not covered, as for the other link classes. The advisory record is in `SECURITY.md`. Fixed in commit `e418b42` — test: `lib/folder-pin.test.js`, `scripts/folder-pin.test.mjs`.
+
+## [2.8.4] - 2026-10-15
+
+The Claude Code hook entries now use the exec form.
+
+The plugin dist changes in `hooks/hooks.json` and the version string; the new test and the stricter `verify.mjs` check are the room's own tooling.
+
+### Fixed
+
+- **The three Claude Code hook entries (SessionStart, PostToolUse, UserPromptSubmit) are now the exec form** *(shipped: `hooks/hooks.json`)*. Each entry is `"command": "node"` with the script path `${CLAUDE_PLUGIN_ROOT}/bin/<script>.js` in `args`, instead of one shell string. It needs Claude Code 2.1.139 or later, the release that added the hook `args` field. Why: on Windows without Git for Windows a shell-form hook runs under PowerShell, which reads `${CLAUDE_PLUGIN_ROOT}` as its own variable and expands it to nothing (measured by the CoalWash room), so each CoalHearth hook failed and the journal and resume were off; Claude Code 2.1.299 also refuses some actions a failing plugin hook could block, which this form avoids; the vendor's hooks reference recommends the exec form for any hook that references a path placeholder. The Antigravity hook file (`hooks.json` at the repository root and in the dist) is unchanged: it carries no placeholder, its commands are relative (`node bin/ag-...`). `scripts/verify.mjs` now checks the form per event (it parses the JSON instead of searching the text for the path). — test: `scripts/hooks-exec-form.test.mjs`
+
+## [2.8.3] - 2026-10-14
+
+The three journal reads now ask the folder pin before they read.
+
+The plugin dist changes in `lib/handoff-journal.js`, `lib/resume-engine.js` and the version string; the new test file is the room's own tooling.
+
+### Security
+
+- **A link swapped in at the journal folder no longer feeds the SessionStart block** *(shipped: `lib/handoff-journal.js`, `lib/resume-engine.js`)*. Every write and delete under `<project root>/.claude/coalhearth/` has asked the folder's pin since 2.8.1 and 2.8.2, but the journal's three reads did not: `HandoffJournal.load`, `HandoffJournal._loadOrQuarantine` and `ResumeEngine.detectAbortedSession` read with the folder itself as the containment root, so a folder swapped for a link after the hook built the journal made that root the link's target, and the file behind the link was read. `detectAbortedSession` hands what it reads to the block the SessionStart hook prints into the model's context. Each of the three now asks the pin first; a refused read returns nothing, keeps the caller's state, and quarantines or marks nothing. Not covered: the instant between the pin answer and the open of the file, the same window the writes name. — test: `lib/read-pin.test.js`
+
 ## [2.8.2] - 2026-10-09
 
 The journal folder pin now guards every delete and second write.
@@ -59,7 +304,7 @@ A link planted at the journal folder is refused, not followed.
 
 The plugin dist changes in `lib/contained-dir.js`, `lib/handoff-journal.js` and the version string; everything else below is the room's own tooling.
 
-### Fixed
+### Security
 
 - **A link planted at `.claude/coalhearth` no longer redirects the journal's writes or the prune's deletes** *(shipped: `lib/contained-dir.js`, `lib/handoff-journal.js`)*. A cloned repository that planted a symbolic link (on Windows, a junction or symlink) at `.claude/coalhearth`, aimed at another directory of the project, made the journal's session state land in that directory, and, when the disk was full, made the ENOSPC prune delete `error.log` and `*.tmp` files there. Each time a hook builds the journal (every tool call), the default folder is now refused unless its real path is exactly `<project root>/.claude/coalhearth` (a link at `.claude` above it is refused too, before anything is created), so the journal has no directory that session; and the prune deletes only inside the project root's own `.claude/coalhearth`, never in a same-named folder elsewhere and whatever `journal.outputDirectory` says. The containment checked only the project root before, so this is old behaviour, not new in 2.6.3. A custom `journal.outputDirectory` still writes where it points (contained to the project root, not pinned, not self-ignored); only its delete half is closed here. Not covered: a link swapped in at the default folder during a single hook run, between the check and the save, still redirects that run's write; the next hook run refuses it, and the prune stays safe. — test: `scripts/lib/engine.test.mjs`, `lib/handoff-journal.test.js`
 

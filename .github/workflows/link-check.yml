@@ -9,9 +9,10 @@ on:
   # cannot fire on the change that breaks most of this gate's own coverage (renaming one of
   # those files breaks a link and changes no .md). Enumerating the target globs instead would
   # be a roster that rots the day a doc cites a new directory. The job runs in seconds and is
-  # not a required check (verified at the REST API: the `dependabot-auto-merge-gate` ruleset
-  # requires exactly `all-green` + `analyze (javascript)`), so running it on every push/PR
-  # costs nothing a filter would have saved.
+  # a required check (the `dependabot-auto-merge-gate` ruleset, id 18703488, read at the REST
+  # API 2026-11-27, requires `all-green`, `analyze (javascript)` and `check`, the job below). A
+  # paths filter would leave that check pending on a skipped run, so the filter stays off and the
+  # job runs on every push/PR; a run costs seconds.
   push:
     branches: [main]
   pull_request:
@@ -37,7 +38,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
       # NOT continue-on-error, unlike markdownlint.yml -- a real gate, no report-only pass.

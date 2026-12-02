@@ -74,7 +74,7 @@ import { spawnSync } from 'node:child_process';
 import { CONFIG_SCHEMA, validateValue } from './lib/config-schema.mjs';
 import { parseJsonc } from './lib/jsonc.mjs';
 import { findProjectRoot, projectConfigPath, projectConfigCandidates, globalConfigPath } from './lib/config-load.mjs';
-import { MAX_CONFIG_BYTES, readRepoBytes, writeRepoFile, RepoWriteRefused } from './lib/repo-fs.mjs';
+import { MAX_CONFIG_BYTES, readRepoBytesWithIdentity, writeRepoFile, RepoWriteRefused, ReadOnlyRefused, refuseIfReadOnly } from './lib/repo-fs.mjs';
 import { gitEnv } from './lib/git-env.mjs';
 
 // R19 (CodeRabbit PR #19 thread 14): does git TRACK `file`? 'tracked' | 'untracked' | 'unknown'. The legacy migration removes the old config only
@@ -95,6 +95,70 @@ function gitEntryAbove(dir) {
     if (parent === d) return false;
     d = parent;
   }
+}
+// BB-533: is a path there, by lstat (a link counts, a dangling link counts). 'present' | 'absent' | 'unchecked'. Never throws.
+function presence(p) {
+  try {
+    fs.lstatSync(p);
+    return 'present';
+  } catch (e) {
+    return e && (e.code === 'ENOENT' || e.code === 'ENOTDIR') ? 'absent' : 'unchecked';
+  }
+}
+// The global config is the user's own home file, and a link to it is followed on purpose. An existing target resolves by realpath.
+// A dangling link, or an absent file, resolves to where the write lands today: the link's own target, or the path itself.
+function resolveGlobalTarget(p) {
+  try { return fs.realpathSync.native(p); } catch (e) { if (!e || e.code !== 'ENOENT') throw e; }
+  let cur = p;
+  for (let hops = 0; hops < 40; hops++) {
+    let st;
+    try { st = fs.lstatSync(cur); } catch { return cur; } // nothing at cur: the write creates it here
+    if (!st.isSymbolicLink()) return cur;
+    cur = path.resolve(path.dirname(cur), fs.readlinkSync(cur));
+  }
+  throw new Error(`too many links to resolve ${p}`);
+}
+// The mode of the file a rename is about to replace, or null when there is none yet. The replacement takes these bits (writeRepoFile).
+function existingMode(p) {
+  try { return fs.statSync(p).mode & 0o7777; } catch (e) { if (e && e.code === 'ENOENT') return null; throw e; }
+}
+// BB-533: the legacy file is MOVED aside, never deleted. The rename is the one destroying call: nothing is checked before it and
+// removed after it. It runs after the new home is written and reads the backup back, bounded, against the bytes read before the BOM
+// strip. Every failure says what it knows and sets the exit code; a rename that fails is never retried.
+function moveLegacyAside(readPath, writePath, projectRoot, snapshot, tracking, earlierBak) {
+  const bak = readPath + '.bak';
+  const bakNote = earlierBak ? 'replaced an earlier backup' : 'no earlier backup';
+  // r29ni N: the legacy file's write bit is read by name BEFORE the rename. A rename keeps the file's mode, so a read-only legacy file stays
+  // read-only under its backup name, and the success line says so. A failed lstat says nothing here: the rename below decides.
+  let readOnlyLegacy = false;
+  try { readOnlyLegacy = (fs.lstatSync(readPath).mode & 0o222) === 0; } catch { /* the rename decides */ }
+  try {
+    fs.renameSync(readPath, bak);
+  } catch (e) {
+    const code = (e && e.code) || 'error';
+    process.exitCode = 1;
+    // A failed rename does not prove the source is there: say "kept" only when an lstat finds it.
+    const now = presence(readPath);
+    if (now === 'present') console.error(`Error: could not move ${readPath} aside (${code}). It is kept, untouched by this run; the new config at ${writePath} does not include any change made to it. Nothing was retried: release whatever holds it and run this again.`);
+    else if (now === 'absent') console.error(`Error: could not move ${readPath} aside (${code}), and it is no longer there. What it held after it was read is not known; check ${bak} and the new config at ${writePath} by hand.`);
+    else console.error(`Error: could not move ${readPath} aside (${code}), and it could not be checked whether it is still there. Nothing was retried; check ${readPath} by hand.`);
+    return;
+  }
+  // Read back what now sits at the backup name. A writer that holds the file open and writes after this read is not seen (a stated limit).
+  const back = readRepoBytesWithIdentity(bak, projectRoot, MAX_CONFIG_BYTES);
+  if (back.bytes === null) {
+    process.exitCode = 1;
+    console.error(`Error: ${readPath} was moved to ${bak}, but the backup could not be read back (${back.why}), so the check that it holds what was read could not be done (${bakNote}). Check it by hand.`);
+  } else if (Buffer.compare(back.bytes, snapshot) !== 0) {
+    process.exitCode = 1;
+    console.error(`Warning: ${bak} differs from ${readPath} as it was read before the move (${bakNote}). It holds a change the new config at ${writePath} does not include: merge that change by hand. ${bak} is yours to keep or delete.`);
+  } else {
+    const keptAs = readOnlyLegacy ? `kept as ${bak}, read-only as it was` : `kept as ${bak}`; // r29ni N: a writable file's line is unchanged
+    console.log(`Migrated the project config to ${writePath}; the old file is ${keptAs} (${bakNote}).`);
+  }
+  const rel = path.relative(projectRoot, readPath).split(path.sep).join('/');
+  if (tracking === 'tracked') console.log(`${rel} is tracked by git: commit its removal (git add -A -- ${rel}). ${bak} is untracked and yours to keep or delete.`);
+  else if (tracking === 'unknown') console.log(`git could not be asked whether ${rel} is tracked; it was moved aside anyway. If git tracks it, commit its removal (git add -A -- ${rel}).`);
 }
 function gitTracks(file, projectRoot) {
   const r = spawnSync('git', ['ls-files', '--error-unmatch', '--', file], {
@@ -232,6 +296,9 @@ function main() {
 
   let cfg = {};
   let hadComments = false;
+  let malformedLegacy = null; // why the legacy file is malformed: it is moved aside after the new config is written, not copied here (BB-533 bounce F-a)
+  // An earlier backup is looked for before this run writes anything, so a backup this run makes is never counted as earlier.
+  const earlierBak = readIsLegacy && presence(readPath + '.bak') === 'present';
   // Read once via try/catch (no existsSync precheck) so there is no check-to-use gap.
   // BOM strip via charCodeAt, this room's own established shape (config-load.mjs's
   // readJsonc) -- never a typed regex/literal for U+FEFF (this room's own hard-won
@@ -242,7 +309,7 @@ function main() {
   // read) is a loud refusal -- never "absent", which would overwrite the one copy of a file the user wrote. The
   // global layer keeps following links (a dotfile manager's symlink is legitimate there) but is still bounded.
   const readRoot = isGlobal ? null : projectRoot;
-  const got = readRepoBytes(readPath, readRoot, MAX_CONFIG_BYTES);
+  const got = readRepoBytesWithIdentity(readPath, readRoot, MAX_CONFIG_BYTES);
   let rawConfig = null;
   let rawBytes = null;
   if (got.bytes !== null) {
@@ -252,7 +319,26 @@ function main() {
     rawConfig = content;
   } else if (got.why !== 'absent' && got.why !== 'dir') {
     process.exitCode = 1;
-    console.error(`Error: the existing config ${readPath} cannot be read safely (${got.why}) \u2014 nothing was written and it is untouched. Remove or fix it (a file over ${MAX_CONFIG_BYTES} bytes, a link out of the project, a special file or a permission problem), then run this again.`);
+    console.error(`Error: the existing config ${readPath} cannot be read safely (${got.why}) \u2014 nothing was written and it is untouched. Remove or fix it (a file over ${MAX_CONFIG_BYTES} bytes, a link to a file outside the project or in another folder, a linked folder above it, a special file or a permission problem), then run this again.`);
+    return;
+  }
+  // r29mq F3 (the reviewer's bounce): every target the run would write is checked before the FIRST write of the run. The config itself is written
+  // on every run, so a read-only config refuses HERE, before the malformed branch can write its .bak and before any temp exists. A valid read-only
+  // config refuses the same way it always did, only earlier. The backup's own check stays where the backup is written (writeRepoFile).
+  // r29sm: the global target is resolved here, once, and the check runs on it, the same path the write and the backup use. A link
+  // followed to a read-only file refuses before any .bak is written beside the link. A link that cannot be resolved refuses too, by name.
+  let globalTarget = null;
+  try {
+    if (isGlobal) globalTarget = resolveGlobalTarget(writePath);
+    refuseIfReadOnly(globalTarget !== null ? globalTarget : writePath);
+  } catch (e) {
+    if (!(e instanceof ReadOnlyRefused)) {
+      process.exitCode = 1;
+      console.error(`Error: Failed to write to config file: ${e.message}`);
+      return;
+    }
+    console.error(`FAIL ${e.message}`);
+    process.exitCode = 1;
     return;
   }
   if (rawConfig !== null) {
@@ -272,15 +358,23 @@ function main() {
       // run continues from defaults.
       process.exitCode = 1;
       const why = notObject ? 'is valid JSON but not a JSON object' : 'is malformed';
+      if (readIsLegacy) {
+        // BB-533 (bounce F-a): a legacy file is not copied to a .bak here. The migration below moves it aside (these bytes included), so the
+        // backup holds them, and an earlier backup is replaced by that one rename. The warning is printed just before that move.
+        malformedLegacy = why;
+      } else {
       try {
         writeRepoFile(readPath + '.bak', rawBytes, readRoot); // the bytes already read: never copyFileSync, which follows a link planted at the .bak
         console.warn(`Warning: existing config ${why} \u2014 backed it up to ${readPath}.bak and rebuilding.`);
       } catch (bakErr) {
+        // r29mq Z: a read-only backup is refused by name, and nothing was written (the config itself is not written past this point).
+        if (bakErr instanceof ReadOnlyRefused) { console.error(`FAIL ${bakErr.message}`); return; }
         // R8 FIXBACK L4 (head's ruling): NEVER write when the backup did not land -- the original is the only copy of a
         // file the user wrote. Refuse: nothing written, the original stays byte-exact, exit 1, and the message says what
         // happened and what to do next (Standard System 4). Keyed on the errno CODE, never its message (node/runtime.md 7).
         console.error(`Error: existing config ${why}, and it could not be backed up to ${readPath}.bak (${(bakErr && bakErr.code) || 'error'}) \u2014 nothing was written and ${readPath} is untouched. Remove or rename ${readPath}.bak (it may be a directory), or free the space/permission it needs, then run again.`);
         return;
+      }
       }
     }
   }
@@ -323,27 +417,28 @@ function main() {
 
   try {
     const out = JSON.stringify(cfg, null, 2) + '\n';
+    // r29mq Z: every target is checked BEFORE the first write. A read-only earlier backup refuses the run here, so the new home is not written
+    // first and the move at the end is never left to fail after it (the BB-533 order, with the 0444 refusal).
+    if (readIsLegacy && writePath !== readPath) refuseIfReadOnly(readPath + '.bak');
     if (isGlobal) {
-      fs.mkdirSync(path.dirname(writePath), { recursive: true });
-      fs.writeFileSync(writePath, out, 'utf8'); // the user's own home config: links followed on purpose (see the read above)
+      // The user's own home config: a link to it (a dotfile manager's) is followed on purpose, so the write goes to the RESOLVED target,
+      // as a temp renamed over it. writeRepoFile checks that target for read-only before the folder or the temp exists. No root is
+      // passed, so there is no containment check: the global file is the user's own, wherever its link points.
+      writeRepoFile(globalTarget, out, null, existingMode(globalTarget)); // the replacement keeps the mode of the file it replaces (r29sm)
     } else {
       writeRepoFile(writePath, out, projectRoot); // CWK-137: realpath-and-contain, then a temp replaced into place
     }
-    // Move-on-CONFIG-WRITE-only (no-old-version-leftover): the legacy file is
-    // removed only AFTER the new-home write above succeeded, and only when this write
-    // actually migrated it. Best-effort -- a failed delete here still leaves a
-    // correctly-written new config; the stray legacy file is simply not cleaned up
-    // this run.
+    // BB-533: the legacy file is moved aside once the new home is written. The git probe runs before the move and only chooses the
+    // extra line. A null snapshot means the legacy path gave no bytes to compare with, so nothing is moved.
     if (readIsLegacy && writePath !== readPath) {
-      const tracking = gitTracks(readPath, projectRoot);
-      if (tracking === 'untracked') {
-        try { fs.rmSync(readPath, { force: true }); } catch {}
-        console.log(`Migrated the project config from ${readPath} to ${writePath}.`);
+      if (rawBytes === null) {
+        process.exitCode = 1;
+        console.error(`Error: ${readPath} gave no bytes to check, so nothing was moved. The new config at ${writePath} is written; check ${readPath} by hand.`);
       } else {
-        // tracked (or unknown): KEEP it. The canonical file is written, so the legacy one is now the loser of the read order; removing it is the
-        // user's decision, taken after reviewing the diff.
-        const rel = path.relative(projectRoot, readPath).split(path.sep).join('/');
-        console.log(`Wrote the project config to ${writePath}. The old ${readPath} was KEPT: ${tracking === 'tracked' ? 'git tracks it' : 'git could not be asked whether it tracks it'}. After you review the change, remove it with: git rm -- ${rel}`);
+        const tracking = gitTracks(readPath, projectRoot);
+        // The earlier-backup check was taken before this run wrote anything (stated limit: a backup another process creates in the window is not seen).
+        if (malformedLegacy !== null) console.warn(`Warning: existing config ${malformedLegacy} — the new config is built from defaults, and the old file is kept as ${readPath}.bak.`);
+        moveLegacyAside(readPath, writePath, projectRoot, rawBytes, tracking, earlierBak);
       }
     }
     if (hadComments) {
@@ -352,6 +447,11 @@ function main() {
     console.log(`Successfully updated configuration in: ${writePath}`);
     console.log(JSON.stringify(cfg, null, 2));
   } catch (e) {
+    if (e instanceof ReadOnlyRefused) {
+      console.error(`FAIL ${e.message}`);
+      process.exitCode = 1;
+      return;
+    }
     console.error(e instanceof RepoWriteRefused
       ? `Error: refused to write the config \u2014 ${e.message}. Nothing was written. Remove the link (or run from the real project) and run this again.`
       : `Error: Failed to write to config file: ${e.message}`);

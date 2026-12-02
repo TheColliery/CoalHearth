@@ -292,6 +292,154 @@ test('pre: a pre-planted SYMLINK at the marker subdir -> no marker in the target
   }
 });
 
+// Security (shared /tmp): the marker folder os.tmpdir()/coalhearth is used only when it is this user's own
+// and closed to others. A folder another local user created first (mode 0777, or owned by someone else)
+// must not suppress the recovery block: the hook emits with the may-repeat note and writes no marker there.
+test('pre: a marker folder another user left open (POSIX, mode 0777) does not suppress the block: emits with the may-repeat note', (t) => {
+  if (typeof process.getuid !== 'function') { t.skip('owner and mode bits do not exist on this platform (Windows): the POSIX leg cannot run here'); return; }
+  const cwd = mkProject();
+  const home = mk();
+  try {
+    writeJournal(cwd, IN_PROGRESS);
+    const markerDir = path.join(home, 'coalhearth');
+    fs.mkdirSync(markerDir);
+    fs.chmodSync(markerDir, 0o777); // chmod after mkdir: the umask would strip the mode at create time
+    fs.writeFileSync(path.join(markerDir, `ag-resume-${hashKey('ag-session-1')}.marker`), 'planted', 'utf8');
+    const r = run(PRE, cwd, home, SID);
+    assert.strictEqual(r.status, 0);
+    assert.strictEqual(r.stderr, '');
+    assert.notStrictEqual(r.stdout, '', 'a planted marker in a folder this user does not own must not read as "already ran"');
+    const ctx = parseInject(r.stdout);
+    assert.match(ctx, /Warm-Resume Recovery/, 'the recovery block is emitted');
+    assert.match(ctx.toLowerCase(), /may repeat/, 'honest note: the marker could not be trusted, so it was not written');
+  } finally {
+    fs.rmSync(cwd, { recursive: true, force: true });
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+// The marker is created owner-only: no group or other bit, so another local account cannot read it (CodeQL
+// js/insecure-temporary-file, 2026-11-07). POSIX mode bits do not exist on Windows: visible skip there.
+test('pre: the marker file the hook writes has no group or other permission bits (POSIX)', (t) => {
+  if (typeof process.getuid !== 'function') { t.skip('mode bits do not exist on this platform (Windows): the POSIX leg cannot run here'); return; }
+  const cwd = mkProject();
+  const home = mk();
+  try {
+    writeJournal(cwd, IN_PROGRESS);
+    const r = run(PRE, cwd, home, SID);
+    assert.strictEqual(r.status, 0);
+    assert.strictEqual(markerCount(home), 1, 'the hook wrote its once-per-session marker');
+    const markerDir = path.join(home, 'coalhearth');
+    const name = fs.readdirSync(markerDir).find((n) => /^ag-resume-.*\.marker$/.test(n));
+    const st = fs.lstatSync(path.join(markerDir, name));
+    assert.strictEqual(st.mode & 0o077, 0, `marker mode ${(st.mode & 0o777).toString(8)} leaks to group or other`);
+  } finally {
+    fs.rmSync(cwd, { recursive: true, force: true });
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('pre: a marker folder owned by another uid (POSIX, root only) does not suppress the block: emits with the may-repeat note', (t) => {
+  if (typeof process.getuid !== 'function') { t.skip('owner and mode bits do not exist on this platform (Windows): the POSIX leg cannot run here'); return; }
+  if (process.getuid() !== 0) { t.skip('needs root to hand the marker folder to another uid (uid 65534)'); return; }
+  const cwd = mkProject();
+  const home = mk();
+  try {
+    writeJournal(cwd, IN_PROGRESS);
+    const markerDir = path.join(home, 'coalhearth');
+    fs.mkdirSync(markerDir);
+    fs.chmodSync(markerDir, 0o700);
+    fs.chownSync(markerDir, 65534, 65534);
+    fs.writeFileSync(path.join(markerDir, `ag-resume-${hashKey('ag-session-1')}.marker`), 'planted', 'utf8');
+    const r = run(PRE, cwd, home, SID);
+    assert.strictEqual(r.status, 0);
+    assert.strictEqual(r.stderr, '');
+    assert.notStrictEqual(r.stdout, '', 'a folder owned by another uid must not suppress the block');
+    const ctx = parseInject(r.stdout);
+    assert.match(ctx, /Warm-Resume Recovery/, 'the recovery block is emitted');
+    assert.match(ctx.toLowerCase(), /may repeat/, 'honest note: the folder is not ours, so no marker was written');
+  } finally {
+    fs.rmSync(cwd, { recursive: true, force: true });
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+// A FILE planted at the marker folder's name makes mkdirSync throw EEXIST. That is not "this session already
+// ran": it is a refused folder, so the block must still emit, with the may-repeat note, and no marker is written.
+test('pre: a FILE planted at the marker folder name does not read as "already ran": block emits with the may-repeat note (every platform)', () => {
+  const cwd = mkProject();
+  const home = mk();
+  try {
+    writeJournal(cwd, IN_PROGRESS);
+    fs.writeFileSync(path.join(home, 'coalhearth'), 'planted', 'utf8'); // a file where the marker folder must go
+    const r = run(PRE, cwd, home, SID);
+    assert.strictEqual(r.status, 0);
+    assert.strictEqual(r.stderr, '');
+    assert.notStrictEqual(r.stdout, '', 'a planted file at the folder name must not suppress the recovery block');
+    const ctx = parseInject(r.stdout);
+    assert.match(ctx, /Warm-Resume Recovery/, 'the recovery block is emitted');
+    assert.match(ctx.toLowerCase(), /may repeat/, 'honest note: the marker could not be written');
+    assert.strictEqual(fs.readFileSync(path.join(home, 'coalhearth'), 'utf8'), 'planted', 'the planted file is left untouched');
+  } finally {
+    fs.rmSync(cwd, { recursive: true, force: true });
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+// The marker folder vanishes between mkdirSync and the ownership check: lstatSync on it throws ENOENT. The check
+// must fail closed (the folder is not trusted), so the block still emits with the may-repeat note, and no
+// ENOENT escapes to the outer catch. A --require preload throws only for the marker folder path.
+test('pre: the marker folder vanishes between mkdir and the check (lstat throws ENOENT): fails closed, block emits with the may-repeat note (every platform)', () => {
+  const cwd = mkProject();
+  const home = mk();
+  const stubDir = mk();
+  try {
+    writeJournal(cwd, IN_PROGRESS);
+    const stub = path.join(stubDir, 'lstat-enoent.cjs');
+    fs.writeFileSync(stub, [
+      "'use strict';",
+      "const fs = require('node:fs');",
+      "const path = require('node:path');",
+      "const target = path.join(process.env.TMPDIR, 'coalhearth');",
+      "const real = fs.lstatSync;",
+      "fs.lstatSync = function (p, ...rest) {",
+      "  if (path.resolve(String(p)) === path.resolve(target)) { const e = new Error('ENOENT: no such file or directory, lstat'); e.code = 'ENOENT'; throw e; }",
+      "  return real.call(fs, p, ...rest);",
+      "};",
+      '',
+    ].join('\n'), 'utf8');
+    const r = run(PRE, cwd, home, SID, { NODE_OPTIONS: `--require=${stub}` });
+    assert.strictEqual(r.status, 0);
+    assert.strictEqual(r.stderr, '');
+    assert.notStrictEqual(r.stdout, '', 'a folder that vanishes mid-check must not silence the block');
+    const ctx = parseInject(r.stdout);
+    assert.match(ctx, /Warm-Resume Recovery/, 'the recovery block is emitted');
+    assert.match(ctx.toLowerCase(), /may repeat/, 'honest note: the marker folder was not trusted, so no marker was written');
+  } finally {
+    fs.rmSync(cwd, { recursive: true, force: true });
+    fs.rmSync(home, { recursive: true, force: true });
+    fs.rmSync(stubDir, { recursive: true, force: true });
+  }
+});
+
+test('pre: the once-per-session latch still works on a folder the hook made itself (every platform)', () => {
+  const cwd = mkProject();
+  const home = mk();
+  try {
+    writeJournal(cwd, IN_PROGRESS);
+    const first = run(PRE, cwd, home, SID);
+    assert.strictEqual(first.status, 0);
+    assert.notStrictEqual(first.stdout, '', 'first run emits the recovery block');
+    assert.strictEqual(markerCount(home), 1, 'first run wrote its marker into the folder it made');
+    const second = run(PRE, cwd, home, SID);
+    assert.strictEqual(second.status, 0);
+    assert.strictEqual(second.stdout, '', 'second run in the same session is silent');
+  } finally {
+    fs.rmSync(cwd, { recursive: true, force: true });
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test('pre: recovery.autoInjectPrompt:false -> detect+sweep silent, no additionalContext, still marks resumed', () => {
   const cwd = mkProject();
   const home = mk();
@@ -677,6 +825,7 @@ test('ptu gemini (AfterTool): write_file + replace journaled via the shared norm
   const home = mk();
   try {
     const r1 = run(PTU, cwd, home, JSON.stringify({
+      conversationId: 'conv-1', // the AG identity the adapter keys on (ag-post-tool-use.js)
       tool_name: 'write_file', // Gemini's write tool
       tool_input: { file_path: path.join(cwd, 'src', 'g.js'), content: 'x'.repeat(400) },
     }), null, 'AfterTool');
@@ -686,6 +835,7 @@ test('ptu gemini (AfterTool): write_file + replace journaled via the shared norm
     assert.deepStrictEqual(readJournal(cwd).modifiedFiles, [path.join('src', 'g.js')], 'write_file mapped to a journal step');
 
     const r2 = run(PTU, cwd, home, JSON.stringify({
+      conversationId: 'conv-1',
       tool_name: 'replace', // Gemini's edit tool
       tool_input: { file_path: path.join(cwd, 'h.js'), old_string: 'a', new_string: 'b'.repeat(400) },
     }), null, 'AfterTool');
@@ -775,7 +925,10 @@ function runAgHandler(handler, home, stdin) {
 
 test("08b AG plugin: plugin.json names the plugin and hooks.json follows the documented shape (events, handler fields, matcher, relative commands to files that exist)", () => {
   const { manifest, hooks } = readAgPlugin();
-  assert.deepStrictEqual(manifest, { name: 'coalhearth' }, 'plugin.json carries the name and nothing AG does not read');
+  // r29b: the AG manifest carries the marketplace fields (plugin.json, AG's validator reads them); the test pins the key set, not one exact object.
+  const AG_MANIFEST_KEYS = ['name', 'displayName', 'description', 'version', 'logo', 'author'];
+  assert.equal(manifest.name, 'coalhearth', 'plugin.json names the plugin');
+  assert.deepStrictEqual(Object.keys(manifest).filter((k) => !AG_MANIFEST_KEYS.includes(k)), [], 'plugin.json carries a key AG does not read');
   assert.ok(Object.keys(hooks).length >= 1, 'at least one named hook');
   for (const [hookName, spec] of Object.entries(hooks)) {
     for (const [key, value] of Object.entries(spec)) {
@@ -840,4 +993,102 @@ test("08b AG plugin: the shipped PostToolUse command, run from the hooks.json di
     fs.rmSync(workspace, { recursive: true, force: true });
     fs.rmSync(home, { recursive: true, force: true });
   }
+});
+
+// ---------------------------------------------------------------- 29el: the once-per-session marker is swept after seven days
+// Before 29el nothing removed an ag-resume-<hash>.marker: one 0-byte file per Antigravity conversation accumulated in
+// os.tmpdir()/coalhearth until the OS cleared its temp folder. The sweep runs where a NEW marker is written (the first
+// PreInvocation of a conversation) and removes only this folder's own regular ag-resume-*.marker files older than seven
+// days. Every absence below is asserted by LISTING the folder and reading its names, never by probing one path: a probe
+// of a path is blind where the path's case is wrong, and the listing is not.
+const SWEEP_DAY_MS = 24 * 60 * 60 * 1000;
+
+// A hermetic child: the REAL adapter, TEMP/HOME at the sandbox, the CLAUDE_* keys the host exports removed, a heap cap.
+// The cwd is a bare folder with no project, so the adapter stops after the marker step and writes nothing to stdout.
+function runSwept(sandbox, convId) {
+  const env = { ...process.env, HOME: sandbox, USERPROFILE: sandbox, TEMP: sandbox, TMP: sandbox, TMPDIR: sandbox, CLAUDE_CONFIG_DIR: '' };
+  delete env.CLAUDE_PROJECT_DIR;
+  delete env.CLAUDE_PLUGIN_ROOT;
+  delete env.CLAUDE_PLUGIN_DATA;
+  const cwd = mk();
+  return spawnSync(process.execPath, ['--max-old-space-size=256', PRE, 'PreInvocation'], {
+    cwd, env, input: JSON.stringify({ conversationId: convId, cwd }), encoding: 'utf8', timeout: 20000,
+  });
+}
+function markerFolderOf(sandbox) { return path.join(sandbox, 'coalhearth'); }
+function listNames(folder) { try { return fs.readdirSync(folder); } catch { return []; } }
+function markerNameFor(convId) { return `ag-resume-${hashKey(convId)}.marker`; }
+// A planted file or folder whose mtime is `ageMs` old (0 = now).
+function plantAged(folder, name, ageMs, asDir = false) {
+  fs.mkdirSync(folder, { recursive: true });
+  const p = path.join(folder, name);
+  if (asDir) fs.mkdirSync(p);
+  else fs.writeFileSync(p, '');
+  const t = (Date.now() - ageMs) / 1000;
+  fs.utimesSync(p, t, t);
+  return p;
+}
+
+test('29el (a): an aged own marker is gone after a new conversation first call -- RED before the sweep', (t) => {
+  const sandbox = mk();
+  t.after(() => fs.rmSync(sandbox, { recursive: true, force: true }));
+  const folder = markerFolderOf(sandbox);
+  const old = plantAged(folder, markerNameFor('conv-old'), 8 * SWEEP_DAY_MS);
+  const r = runSwept(sandbox, 'conv-new');
+  assert.equal(r.status, 0, `exit ${r.status}: ${r.stderr}`);
+  assert.equal(r.stdout, '', 'a bare folder emits nothing');
+  const names = listNames(folder);
+  assert.ok(!names.includes(path.basename(old)), `the aged marker survived; the folder holds: ${names.join(', ')}`);
+  assert.ok(names.includes(markerNameFor('conv-new')), `the new conversation's marker was not written; the folder holds: ${names.join(', ')}`);
+});
+
+test('29el (b): a fresh marker of another conversation stays', (t) => {
+  const sandbox = mk();
+  t.after(() => fs.rmSync(sandbox, { recursive: true, force: true }));
+  const folder = markerFolderOf(sandbox);
+  plantAged(folder, markerNameFor('conv-live'), 0);
+  const r = runSwept(sandbox, 'conv-new');
+  assert.equal(r.status, 0, `exit ${r.status}: ${r.stderr}`);
+  const names = listNames(folder);
+  assert.ok(names.includes(markerNameFor('conv-live')), `a fresh marker of a live conversation was swept; the folder holds: ${names.join(', ')}`);
+});
+
+test('29el (c): a foreign file, a decoy name and a folder named like a marker all stay, aged or not', (t) => {
+  const sandbox = mk();
+  t.after(() => fs.rmSync(sandbox, { recursive: true, force: true }));
+  const folder = markerFolderOf(sandbox);
+  const foreign = plantAged(folder, 'notes.txt', 30 * SWEEP_DAY_MS);
+  const decoy = plantAged(folder, 'ag-resume-x.marker.bak', 30 * SWEEP_DAY_MS);
+  const dirLike = plantAged(folder, markerNameFor('conv-dir'), 30 * SWEEP_DAY_MS, true);
+  const r = runSwept(sandbox, 'conv-new');
+  assert.equal(r.status, 0, `exit ${r.status}: ${r.stderr}`);
+  const names = listNames(folder);
+  for (const p of [foreign, decoy, dirLike]) {
+    assert.ok(names.includes(path.basename(p)), `${path.basename(p)} was removed; the folder holds: ${names.join(', ')}`);
+  }
+  assert.ok(fs.lstatSync(dirLike).isDirectory(), 'the folder named like a marker was not kept as a folder');
+});
+
+test('29el (d): a link named like a marker stays, and its target is untouched (skipped visibly where links cannot be made)', (t) => {
+  const sandbox = mk();
+  t.after(() => fs.rmSync(sandbox, { recursive: true, force: true }));
+  const folder = markerFolderOf(sandbox);
+  fs.mkdirSync(folder, { recursive: true });
+  const target = path.join(sandbox, 'target.txt');
+  fs.writeFileSync(target, 'keep me');
+  const t8 = (Date.now() - 8 * SWEEP_DAY_MS) / 1000;
+  fs.utimesSync(target, t8, t8);
+  const link = path.join(folder, markerNameFor('conv-link'));
+  try {
+    fs.symlinkSync(target, link, 'file');
+  } catch (err) {
+    t.skip(`links cannot be made on this account (${err && err.code}); skipped visibly`);
+    return;
+  }
+  const r = runSwept(sandbox, 'conv-new');
+  assert.equal(r.status, 0, `exit ${r.status}: ${r.stderr}`);
+  const names = listNames(folder);
+  assert.ok(names.includes(path.basename(link)), `the link named like a marker was removed; the folder holds: ${names.join(', ')}`);
+  assert.ok(fs.lstatSync(link).isSymbolicLink(), 'the link was replaced by a regular entry');
+  assert.equal(fs.readFileSync(target, 'utf8'), 'keep me', 'the link target changed');
 });

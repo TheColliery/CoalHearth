@@ -24,7 +24,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { STATUS, parseTap, classifyFile, summarize, nodeOptionsWithHeap, withStdoutSync, runWaves } from './wave-run.mjs';
+import { STATUS, parseTap, classifyFile, summarize, nodeOptionsWithHeap, withStdoutSync, runWaves, skippedLines, timeLines } from './wave-run.mjs';
 
 const MAX_LISTED = 5;
 
@@ -81,7 +81,10 @@ function killTree(child) { // wave-run.mjs does not export its own; the same two
   try { process.kill(-child.pid, 'SIGKILL'); } catch (e) { if (e.code !== 'ESRCH') child.kill('SIGKILL'); }
 }
 
-export function runPinned({ file, cwd, env = process.env, heapMb, fileTimeoutMs, deadlineMs, fileClockMs }) {
+// 14a thread 4231557167: after a kill the result waits for the child's `close`. On POSIX a grandchild in its own session can keep the pipe open past the process-group kill, so `close` never
+// comes and the run hangs unbounded; wave-run.mjs races that wait against a timer, and so does this: killGraceMs (default fileTimeoutMs, as the canon waits) after the kill the file is FAIL
+// 'did not stop after the kill'. `killer` is the kill function (default killTree), a seam so the fallback is testable where the real kill always succeeds (Windows taskkill /T).
+export function runPinned({ file, cwd, env = process.env, heapMb, fileTimeoutMs, deadlineMs, fileClockMs, killGraceMs = fileTimeoutMs, killer = killTree }) {
   return new Promise((resolve) => {
     const syncEnv = withStdoutSync(env);
     const childEnv = { ...syncEnv, NODE_OPTIONS: nodeOptionsWithHeap(syncEnv.NODE_OPTIONS, heapMb) };
@@ -97,20 +100,30 @@ export function runPinned({ file, cwd, env = process.env, heapMb, fileTimeoutMs,
     child.stderr.setEncoding('utf8');
     child.stdout.on('data', (d) => { out += d; });
     child.stderr.on('data', (d) => { err += d; });
-    const timer = setTimeout(() => { killedBy = 'killed at the whole-run deadline'; killTree(child); }, deadlineMs);
+    let grace = null;
+    const kill = () => {
+      killer(child);
+      if (!grace) grace = setTimeout(() => finish(null, null, null, 'did not stop after the kill'), killGraceMs);
+    };
+    const timer = setTimeout(() => { killedBy = 'killed at the whole-run deadline'; kill(); }, deadlineMs);
     // the canon's per-file clock, same words as wave-run.mjs: it ends this file alone and names the clock, which the deadline above would only do at the end of the run
-    const clock = fileClockMs === undefined ? null : setTimeout(() => { if (!killedBy) { killedBy = `killed at the file clock (${fileClockMs} ms)`; killTree(child); } }, fileClockMs);
-    const finish = (code, signal, startError) => {
+    const clock = fileClockMs === undefined ? null : setTimeout(() => { if (!killedBy) { killedBy = `killed at the file clock (${fileClockMs} ms)`; kill(); } }, fileClockMs);
+    const finish = (code, signal, startError, stuck) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
       if (clock) clearTimeout(clock);
-      const r = startError
+      if (grace) clearTimeout(grace);
+      const r = stuck
+        ? { file, status: STATUS.FAIL, reason: stuck, counts: null, failing: [] }
+        : startError
         ? { file, status: STATUS.FAIL, reason: `could not start: ${startError}`, counts: null, failing: [] }
         : classifyFile({ file, code, signal, stdout: out, killedBy });
       r.name = file;
       if (r.status !== STATUS.PASS && r.status !== STATUS.SKIP) { r.stdout = out; r.stderr = err; }
-      resolve({ result: r, names: parseTap(out).results.map((x) => x.name) });
+      const tap = parseTap(out).results;
+      r.skipped = tap.filter((x) => x.directive === 'SKIP').map((x) => x.name); // the same list the waves keep, so skippedLines names a pinned file's skips too
+      resolve({ result: r, names: tap.map((x) => x.name) });
     };
     child.on('error', (e) => finish(null, null, e.code ?? e.message));
     child.on('close', (code, signal) => finish(code, signal));
@@ -139,7 +152,9 @@ export async function runSuite(opts) {
     }
     const args = { file, cwd, env, heapMb, fileTimeoutMs, deadlineMs: left, fileClockMs };
     onEvent?.({ type: 'pinned', file, deadlineMs: args.deadlineMs }); // the budget the pinned run is GIVEN, readable without a clock
+    const t0 = Date.now();
     const { result, names } = await runPinned(args);
+    result.ms = Date.now() - t0; // r29mq T: the TIME line of a pinned file (the canon's timeLines reads a finite ms), whatever its status; a NOT_RUN file never reaches this line
     if (result.status === STATUS.PASS || result.status === STATUS.SKIP) {
       const { missing, extra } = judgeNames(expect.names[file], names);
       if (missing.length) { result.status = STATUS.FAIL; result.reason = `expected test name(s) missing: ${listSome(missing)}`; }
@@ -190,6 +205,25 @@ export async function cli({ repo, tests, dirs, expectFile, argv, limits, io = { 
     const { result, names } = await runPinned({ file, ...run });
     out(JSON.stringify(names, null, 2));
     err(`test runner: ${file} is ${result.status} with ${names.length} top-level name(s)`);
+    // 14a E1 (CodeRabbit t90): a list taken to refresh the manifest is never returned as good when it is partial. Two ways it is: the run is not PASS or SKIP (a failing or killed file keeps the
+    // names it reached), and a PASS that is short -- a file that exits 0 from a timer after its first test leaves a TAP complete in form (plan, "# tests 1", exit 0), so the TAP cannot tell,
+    // and the only witness left is what the list is about to replace: the names recorded for the file, or its count floor (the same two judgements runSuite applies).
+    if (result.status !== STATUS.PASS && result.status !== STATUS.SKIP) {
+      err(`test runner: ${file} did not pass (${result.reason}); the list above is partial or empty and must not be used`);
+      return 1;
+    }
+    const recorded = expect && expect.names && Object.hasOwn(expect.names, file) ? expect.names[file] : null;
+    const missing = Array.isArray(recorded) ? judgeNames(recorded, names).missing : [];
+    if (missing.length) {
+      err(`test runner: the list above is missing ${missing.length} name(s) the manifest records for ${file}: ${listSome(missing)}. A file that exits early reports only the tests that finished; if you removed these tests on purpose, edit scripts/test-expect.json by hand`);
+      return 1;
+    }
+    const floor = expect && expect.floors && Object.hasOwn(expect.floors, file) ? expect.floors[file] : null;
+    const judged = Number.isInteger(floor) ? applyFloor(result, floor) : result;
+    if (judged.status === STATUS.FAIL) {
+      err(`test runner: ${file}: ${judged.reason}`);
+      return 1;
+    }
     return 0;
   }
   if (arg) { err(`test runner: unknown argument ${arg}`); return 64; }
@@ -202,6 +236,8 @@ export async function cli({ repo, tests, dirs, expectFile, argv, limits, io = { 
   }
   const unlisted = Object.entries(suite.extras).map(([f, list]) => `${f} ${list.length}`);
   if (unlisted.length) out(`test runner: test name(s) the manifest does not list (not a failure; print them with --names): ${unlisted.join(', ')}`);
+  for (const line of skippedLines(suite.results)) out(line); // one line per skipped test, before the summary (order 2026-11-07: a skipped leg is named, never only counted)
+  for (const line of timeLines(suite.results)) out(line); // T-29kn-4: one TIME line per file, before the summary, which CI reads to bound each file (the canon's timeLines)
   if (suite.summary) {
     out(suite.summary.line);
     const t = testTotals(suite.results);

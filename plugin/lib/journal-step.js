@@ -141,16 +141,16 @@ function recordStep(cwd, config, step) {
   // can no longer read-then-clobber each other's accumulated lists. mergeFn decides what to
   // accumulate onto; the lock guarantees the prior it sees is the one it overwrites.
   journal.updateUnderLock((prior) => {
-    // "Same session" = accumulate onto this prior, else start the lists fresh. Prefer
-    // IDENTITY (H3): a prior written by THIS session id is mine regardless of status — so a
+    // "Same session" = accumulate onto this prior, else start the lists fresh. Identity is
+    // the only test (H3): a prior written by THIS session id is mine regardless of status, so a
     // second session booting in the same workspace (which flips the shared journal to
-    // 'resumed') no longer makes my next step discard my own accumulated files. When either
-    // id is unknown (a payload without one, an old journal), fall back to the status proxy —
-    // the pre-existing behavior + the mark-resumed contamination guard still hold.
+    // 'resumed') does not make my next step discard my own accumulated files. When either id is
+    // unknown, nothing is carried: a prior with no session id can be a file a checked-out branch
+    // brought in, and adopting its entries under this session's id would present them as ours.
+    // A payload with no session id starts fresh for the same reason; the cost is lost
+    // accumulation for a payload that carries no id, never a foreign entry in the live lists.
     const priorId = prior && typeof prior.sessionId === 'string' && prior.sessionId ? prior.sessionId : undefined;
-    const sameSession = (myId && priorId)
-      ? priorId === myId
-      : !!(prior && prior.status === 'in_progress');
+    const sameSession = !!(myId && priorId && priorId === myId);
     return buildStateSnapshot(cwd, {
       sessionId: myId,
       transcriptPath: step.transcriptPath, // stat'd on resume to detect a GC'd transcript

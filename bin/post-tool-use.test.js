@@ -135,7 +135,7 @@ test('modifiedFiles accumulates from Write/Edit payloads across hook runs, dedup
   const home = mk();
   const journalPath = path.join(cwd, '.claude', 'coalhearth', 'session_handoff.json');
   const payload = (tool, file) =>
-    JSON.stringify({ tool_name: tool, tool_input: { file_path: file } });
+    JSON.stringify({ session_id: 'S-test', tool_name: tool, tool_input: { file_path: file } });
   try {
     // 1st call: a Write names a file inside cwd -> recorded relative.
     let r = run(cwd, home, payload('Write', path.join(cwd, 'src', 'a.js')));
@@ -179,7 +179,7 @@ test('inFlightAgents: an Agent spawn is journaled (description/type/residue), a 
   try {
     // 1st: an Agent spawn with a tool_response carrying an output_file residue path.
     let r = run(cwd, home, JSON.stringify({
-      tool_name: 'Agent',
+      session_id: 'S-test', tool_name: 'Agent',
       tool_input: { description: 'Scan module X', subagent_type: 'coalmine-scanner', prompt: 'go' },
       tool_response: { output_file: '/tmp/tasks/abc.output' },
     }));
@@ -193,7 +193,7 @@ test('inFlightAgents: an Agent spawn is journaled (description/type/residue), a 
 
     // 2nd: a legacy `Task` name ACCUMULATES a second record.
     r = run(cwd, home, JSON.stringify({
-      tool_name: 'Task',
+      session_id: 'S-test', tool_name: 'Task',
       tool_input: { description: 'Review the diff', subagent_type: 'code-reviewer' },
     }));
     assert.strictEqual(r.status, 0);
@@ -203,7 +203,7 @@ test('inFlightAgents: an Agent spawn is journaled (description/type/residue), a 
     assert.strictEqual(agents[1].outputPath, undefined, 'no tool_response -> no residue path (best-effort)');
 
     // 3rd: a non-spawn tool (Write) records the file but adds NO agent.
-    r = run(cwd, home, JSON.stringify({ tool_name: 'Write', tool_input: { file_path: path.join(cwd, 'a.js') } }));
+    r = run(cwd, home, JSON.stringify({ session_id: 'S-test', tool_name: 'Write', tool_input: { file_path: path.join(cwd, 'a.js') } }));
     assert.strictEqual(r.status, 0);
     assert.strictEqual(read().inFlightAgents.length, 2, 'a non-spawn tool contributes no agent');
 
@@ -211,7 +211,7 @@ test('inFlightAgents: an Agent spawn is journaled (description/type/residue), a 
     // no description/subagent_type) — the 2026-07-08 field evidence: a limit-hit
     // mid-workflow left zero outer-session record of the run's existence.
     r = run(cwd, home, JSON.stringify({
-      tool_name: 'Workflow',
+      session_id: 'S-test', tool_name: 'Workflow',
       tool_input: { name: 'verify-chapters', script: 'export const meta = {}' },
       tool_response: { transcriptDir: '/tmp/workflows/wf_abc123' },
     }));
@@ -244,7 +244,7 @@ test('inFlightAgents captures status + a capped outcome snippet from tool_respon
     // Reported-failed but the vocabulary is not trusted blind -- captured as 'failed'
     // with the error text, exactly the "7 of 11 checks done" shape the issue asks for.
     let r = run(cwd, home, JSON.stringify({
-      tool_name: 'Agent',
+      session_id: 'S-test', tool_name: 'Agent',
       tool_input: { description: 'QC gate', subagent_type: 'qa' },
       tool_response: { status: 'failed', error: 'Agent terminated early due to an API error: session limit' },
     }));
@@ -255,7 +255,7 @@ test('inFlightAgents captures status + a capped outcome snippet from tool_respon
 
     // A recognizable success vocabulary -> 'completed'.
     r = run(cwd, home, JSON.stringify({
-      tool_name: 'Task',
+      session_id: 'S-test', tool_name: 'Task',
       tool_input: { description: 'Lint pass', subagent_type: 'linter' },
       tool_response: { status: 'success', summary: '0 errors, 3 warnings' },
     }));
@@ -267,7 +267,7 @@ test('inFlightAgents captures status + a capped outcome snippet from tool_respon
     // No status field at all, or an unrecognized word -> 'unknown', NEVER silently
     // 'completed' -- an absent/unrecognized status is not evidence of success.
     r = run(cwd, home, JSON.stringify({
-      tool_name: 'Agent',
+      session_id: 'S-test', tool_name: 'Agent',
       tool_input: { description: 'Silent one', subagent_type: 'x' },
       tool_response: {},
     }));
@@ -279,7 +279,7 @@ test('inFlightAgents captures status + a capped outcome snippet from tool_respon
     // A huge outcome field is capped, never left to bloat the journal unbounded.
     const huge = 'x'.repeat(1000);
     r = run(cwd, home, JSON.stringify({
-      tool_name: 'Agent',
+      session_id: 'S-test', tool_name: 'Agent',
       tool_input: { description: 'Verbose one', subagent_type: 'x' },
       tool_response: { status: 'failed', error: huge },
     }));

@@ -308,15 +308,27 @@ export function deriveCandidateRoots({ surfaces = [], agentHomes = new Set() }) 
 // non-0 status short of a spawn error fell through to "read stdout" (empty, since git wrote
 // nothing useful there on a real error), silently produced an empty `ignoredRoots`, and the
 // gate printed a git-derived "0 gitignored" count over a run that derived no facts at all.
+// The verdict is read by STATUS first (CW-018, order r29ec, the CoalFace exemplar's shape): no status = a spawn
+// failure, naming the signal; a status other than 0 or 1 = git's own answer (r23c: a pipe race beside 128 is the
+// exit, not a spawn failure, measured on POSIX and Windows); 0 or 1 with an error = a partial answer (the stdin
+// write failed, so git may not have seen every path); 0 or 1 alone = clean. Read by error.code only where it is
+// read at all, never by error.message (node/runtime.md §7).
 export function classifyCheckIgnoreResult(ci) {
-  if (ci.error) {
-    return { ok: false, message: `git check-ignore --stdin failed to spawn: ${ci.error.message}` };
+  if (ci.status === null || ci.status === undefined) {
+    const signalNote = ci.signal ? ` (signal ${ci.signal})` : '';
+    return { ok: false, message: `git check-ignore --stdin failed to spawn${signalNote}: ${ci.error ? ci.error.message : 'no status and no error -- unrecognized shape'}` };
   }
   if (ci.status !== 0 && ci.status !== 1) {
     const stderrLine = typeof ci.stderr === 'string' ? ci.stderr.split('\n')[0].trim() : '';
     return {
       ok: false,
       message: `git check-ignore --stdin exited ${ci.status}${stderrLine ? ` -- ${stderrLine}` : ''} -- cannot tell which cited roots are gitignored`,
+    };
+  }
+  if (ci.error) {
+    return {
+      ok: false,
+      message: `git check-ignore --stdin exited ${ci.status} but the stdin write failed (${ci.error.message}) -- the answer may be partial`,
     };
   }
   return { ok: true, stdout: typeof ci.stdout === 'string' ? ci.stdout : '' };

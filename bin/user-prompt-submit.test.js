@@ -48,7 +48,8 @@ function run(cwd, home, stdin) {
   return spawnSync(process.execPath, [HOOK], {
     cwd,
     env,
-    input: stdin || '',
+    // A payload with no stdin carries the session id the seeded journals name ('s1'): real payloads always carry one (identity-matched nudge).
+    input: stdin === undefined ? JSON.stringify({ session_id: 's1' }) : (stdin || ''),
     encoding: 'utf8',
     timeout: 20000,
   });
@@ -158,8 +159,8 @@ test('garbage stdin -> exit 0, no crash (Phoenix fail-silent)', () => {
     const r = run(cwd, home, 'not json at all \0\x01');
     assert.strictEqual(r.status, 0);
     assert.strictEqual(r.stderr, '');
-    // stdin is unused for anything but cwd-discovery, so the nudge still fires from cwd's own journal.
-    assert.ok(r.stdout.includes('gate'));
+    // Unparseable stdin carries no session id, so nothing is shown as this session's own (the identity rule, bin/user-prompt-submit-identity.test.js).
+    assert.strictEqual(r.stdout, '', 'no nudge without an identity to match');
   } finally {
     fs.rmSync(cwd, { recursive: true, force: true });
     fs.rmSync(home, { recursive: true, force: true });

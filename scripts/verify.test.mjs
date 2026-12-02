@@ -27,7 +27,9 @@ function mkTmp() {
 // .github/ISSUE_TEMPLATE (the version-pin check), and .githooks/ (a hash-comments
 // pointer-drift surface -- r31 fixback, added so the git-fixture tests below exercise
 // a genuinely non-empty hash-comments row rather than always reading 0 from an absent dir).
-const COPY_DIRS = ['bin', 'lib', 'config', 'hooks', 'commands', '.claude-plugin', 'platform-configs', 'scripts', 'plugin', '.github', '.githooks'];
+// r29b: assets/ holds the AG manifest's logo, a DIST_ITEM (build-plugin.mjs), so the pristine fixture carries it too.
+// plugin-src/ holds the plugin README's source; the dist copies it, and the gate reads both.
+const COPY_DIRS = ['bin', 'lib', 'config', 'hooks', 'commands', '.claude-plugin', 'platform-configs', 'scripts', 'plugin', 'plugin-src', '.github', '.githooks', 'assets'];
 // Root DOCS the config-key gate (CWK-060) names as hand-picked surfaces. Added when that gate
 // landed and this fixture went RED on its own incompleteness -- the sandbox copied directories
 // only, so every root .md was absent and the gate correctly reported a wiring bug. That red is
@@ -35,7 +37,8 @@ const COPY_DIRS = ['bin', 'lib', 'config', 'hooks', 'commands', '.claude-plugin'
 // CHANGELOG.md added (r31 fixback) so the pointer-drift block's historyOnly row reads cleanly
 // instead of a "could not read" SKIP -- harmless either way, but a clean read matches production.
 // 08b: plugin.json + hooks.json are the Antigravity plugin's own root files, gated by verify.mjs.
-const COPY_FILES = ['README.md', 'SECURITY.md', 'PRIVACY.md', 'CONTRIBUTING.md', 'CHANGELOG.md', 'plugin.json', 'hooks.json'];
+// r29mq: icon.png is the plugin icon at the root (DIST_ITEMS names it); the gate's orphan check reads it from the source tree.
+const COPY_FILES = ['README.md', 'SECURITY.md', 'PRIVACY.md', 'CONTRIBUTING.md', 'CHANGELOG.md', 'plugin.json', 'hooks.json', 'icon.png'];
 
 function seed(tmp) {
   for (const d of COPY_DIRS) fs.cpSync(path.join(repo, d), path.join(tmp, d), { recursive: true });
@@ -544,5 +547,119 @@ test('08b AG FIXBACK 1, verify.mjs: a script at the folder root whose name start
     assert.doesNotMatch(r.stdout, /outside the plugin folder/);
   } finally {
     fs.rmSync(box, { recursive: true, force: true });
+  }
+});
+
+// CWK2-027: the gate reads the hook entries and FAILs a shell-string command (the PowerShell expansion class), naming the event.
+test('CWK2-027 verify.mjs negative path: a shell-string SessionStart command in hooks/hooks.json FAILs the gate by event name', (t) => {
+  const tmp = mkTmp();
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  seed(tmp);
+  const clean = run(tmp);
+  assert.equal(clean.status, 0, 'setup: a pristine copy passes, got:\n' + clean.stdout + clean.stderr);
+  assert.ok(clean.stdout.includes('wires SessionStart in exec form'), 'the pristine run names the exec-form check');
+  const hj = path.join(tmp, 'hooks', 'hooks.json');
+  const manifest = JSON.parse(fs.readFileSync(hj, 'utf8'));
+  const h = manifest.hooks.SessionStart[0].hooks[0];
+  h.command = 'node "' + h.args[0] + '"';
+  delete h.args;
+  fs.writeFileSync(hj, JSON.stringify(manifest, null, 2));
+  const bad = run(tmp);
+  assert.equal(bad.status, 1, 'a shell-string command must FAIL, got:\n' + bad.stdout + bad.stderr);
+  assert.ok(bad.stdout.includes('does not wire SessionStart in exec form'), 'the FAIL names the event, got:\n' + bad.stdout);
+});
+
+// 15b E1 t105 (finding 1): a handler that keeps command "node" and the right args but loses or changes its `type` is not a Claude Code command hook. hooks-exec-form.test.mjs rejects
+// it, so the gate must too, or verify.mjs run alone reports wiring the manifest test refuses.
+for (const [label, mutate] of [['missing', (h) => { delete h.type; }], ['changed to "prompt"', (h) => { h.type = 'prompt'; }]]) {
+  test(`15b t105 verify.mjs negative path: a hooks/hooks.json handler with its type ${label} FAILs the gate by event name`, (t) => {
+    const tmp = mkTmp();
+    t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+    seed(tmp);
+    assert.equal(run(tmp).status, 0, 'setup: a pristine copy passes');
+    const hj = path.join(tmp, 'hooks', 'hooks.json');
+    const manifest = JSON.parse(fs.readFileSync(hj, 'utf8'));
+    mutate(manifest.hooks.PostToolUse[0].hooks[0]);
+    fs.writeFileSync(hj, JSON.stringify(manifest, null, 2));
+    const bad = run(tmp);
+    assert.equal(bad.status, 1, 'a handler without type "command" must FAIL, got:\n' + bad.stdout + bad.stderr);
+    assert.ok(bad.stdout.includes('does not wire PostToolUse in exec form'), 'the FAIL names the event, got:\n' + bad.stdout);
+  });
+}
+
+// r29a LOW-1: the factory-config read goes through the bounded reader, and a refusal is a named FAIL. These legs hold that reason.
+test('verify.mjs negative path: a factory config that is absent FAILs by its named reason', () => {
+  const tmp = mkTmp();
+  try {
+    seed(tmp);
+    fs.rmSync(path.join(tmp, 'platform-configs', '.coalhearth.json'));
+    const r = run(tmp);
+    assert.notStrictEqual(r.status, 0, 'an absent factory config must FAIL the gate, got:\n' + r.stdout + r.stderr);
+    assert.match(r.stdout, /FAIL factory config: cannot be read safely \(absent\)/, 'the FAIL names the reason, got:\n' + r.stdout);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('verify.mjs negative path: a factory config over MAX_CONFIG_BYTES FAILs by its named reason', () => {
+  const tmp = mkTmp();
+  try {
+    seed(tmp);
+    fs.writeFileSync(path.join(tmp, 'platform-configs', '.coalhearth.json'), 'x'.repeat(1024 * 1024 + 1));
+    const r = run(tmp);
+    assert.notStrictEqual(r.status, 0, 'an over-bound factory config must FAIL the gate, got:\n' + r.stdout + r.stderr);
+    assert.match(r.stdout, /FAIL factory config: cannot be read safely \(too-large\)/, 'the FAIL names the reason, got:\n' + r.stdout);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+// a plugin README under the 40-word directory minimum FAILs by name. The source and the copy are the SAME short text, so the
+// sync check passes and only the word count can fail it.
+test('verify.mjs negative path: a plugin/README.md under 40 words FAILs by name, even when it matches its source', () => {
+  const tmp = mkTmp();
+  try {
+    seed(tmp);
+    const short = 'A short plugin README with only eight words.\n';
+    fs.writeFileSync(path.join(tmp, 'plugin-src', 'README.md'), short);
+    fs.writeFileSync(path.join(tmp, 'plugin', 'README.md'), short);
+    const r = run(tmp);
+    assert.notStrictEqual(r.status, 0, 'a README under 40 words must FAIL the gate, got:\n' + r.stdout + r.stderr);
+    assert.match(r.stdout, /FAIL plugin\/README\.md is \d+ words \(the directory minimum is 40\)/, 'the FAIL names the count, got:\n' + r.stdout);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+// The boundary: exactly 40 words passes, 39 fails. Source and copy are the same text, so only the count decides.
+function readmeOfWords(n) {
+  return Array.from({ length: n }, (_, i) => `word${i}`).join(' ') + '\n';
+}
+
+test('verify.mjs: a plugin/README.md of exactly 40 words passes the directory minimum', () => {
+  const tmp = mkTmp();
+  try {
+    seed(tmp);
+    fs.writeFileSync(path.join(tmp, 'plugin-src', 'README.md'), readmeOfWords(40));
+    fs.writeFileSync(path.join(tmp, 'plugin', 'README.md'), readmeOfWords(40));
+    const r = run(tmp);
+    assert.strictEqual(r.status, 0, 'exactly 40 words must PASS, got:\n' + r.stdout + r.stderr);
+    assert.match(r.stdout, /plugin\/README\.md: 40 words \(minimum 40\)/, 'the PASS line names the count, got:\n' + r.stdout);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('verify.mjs: a plugin/README.md of 39 words FAILs the directory minimum', () => {
+  const tmp = mkTmp();
+  try {
+    seed(tmp);
+    fs.writeFileSync(path.join(tmp, 'plugin-src', 'README.md'), readmeOfWords(39));
+    fs.writeFileSync(path.join(tmp, 'plugin', 'README.md'), readmeOfWords(39));
+    const r = run(tmp);
+    assert.notStrictEqual(r.status, 0, '39 words must FAIL, got:\n' + r.stdout + r.stderr);
+    assert.match(r.stdout, /FAIL plugin\/README\.md is 39 words \(the directory minimum is 40\)/, 'the FAIL names the count, got:\n' + r.stdout);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
   }
 });

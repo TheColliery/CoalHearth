@@ -9,6 +9,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { validateConfig } from './lib/config-schema.mjs';
 import { stripJsonc } from './lib/jsonc.mjs';
+import { MAX_CONFIG_BYTES, readRepoText } from './lib/repo-fs.mjs';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 let fails = 0;
@@ -60,13 +61,16 @@ try {
   if (pj.name === 'coalhearth') ok("plugin.json name = 'coalhearth'"); else fail(`plugin.json name = '${pj.name}' (want 'coalhearth')`);
   if (/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(pj.version || '')) ok(`plugin.json version '${pj.version}' is semver`);
   else fail(`plugin.json version '${pj.version}' not semver`);
-  const hj = fs.readFileSync(path.join(repo, 'hooks', 'hooks.json'), 'utf8');
-  if (hj.includes('${CLAUDE_PLUGIN_ROOT}/bin/session-start.js')) ok('hooks.json wires SessionStart via ${CLAUDE_PLUGIN_ROOT}/bin');
-  else fail('hooks.json does not wire SessionStart under ${CLAUDE_PLUGIN_ROOT}/bin');
-  if (hj.includes('${CLAUDE_PLUGIN_ROOT}/bin/post-tool-use.js')) ok('hooks.json wires PostToolUse via ${CLAUDE_PLUGIN_ROOT}/bin');
-  else fail('hooks.json does not wire PostToolUse under ${CLAUDE_PLUGIN_ROOT}/bin');
-  if (hj.includes('${CLAUDE_PLUGIN_ROOT}/bin/user-prompt-submit.js')) ok('hooks.json wires UserPromptSubmit via ${CLAUDE_PLUGIN_ROOT}/bin');
-  else fail('hooks.json does not wire UserPromptSubmit under ${CLAUDE_PLUGIN_ROOT}/bin');
+  // CWK2-027: the entries are read, not grepped: each event wires ONE handler in exec form (type 'command', command 'node' alone, the script in args), no shell string, no shell, no onFailure.
+  const hj = JSON.parse(fs.readFileSync(path.join(repo, 'hooks', 'hooks.json'), 'utf8'));
+  for (const [event, script] of [['SessionStart', 'session-start.js'], ['PostToolUse', 'post-tool-use.js'], ['UserPromptSubmit', 'user-prompt-submit.js']]) {
+    const want = '${CLAUDE_PLUGIN_ROOT}/bin/' + script;
+    const handlers = ((hj.hooks || {})[event] || []).flatMap((g) => (g && Array.isArray(g.hooks) ? g.hooks : []));
+    const good = handlers.length === 1 && handlers[0].type === 'command' && handlers[0].command === 'node' && Array.isArray(handlers[0].args) && handlers[0].args.length === 1 && handlers[0].args[0] === want
+      && !('shell' in handlers[0]) && !('onFailure' in handlers[0]);
+    if (good) ok(`hooks.json wires ${event} in exec form (node + args ${want})`);
+    else fail(`hooks.json does not wire ${event} in exec form: want type 'command', command 'node' with args [${want}], no shell or onFailure`);
+  }
 } catch (e) { fail(`plugin manifest: ${e.message}`); }
 
 // 08b (CWK-202 pilot): the Antigravity plugin (agy-customizations/docs/plugins.md + hooks.md). plugin.json names the plugin; hooks.json uses only AG's five events, command
@@ -216,7 +220,10 @@ console.log('plugin.json own description:');
 
 console.log('config (factory vs schema):');
 try {
-  let c = fs.readFileSync(path.join(repo, 'platform-configs', '.coalhearth.json'), 'utf8');
+  // Read through the bounded reader: an over-sized or link-supplied factory config is a named FAIL, never an unbounded read.
+  const got = readRepoText(path.join(repo, 'platform-configs', '.coalhearth.json'), repo, MAX_CONFIG_BYTES);
+  if (got.text === null) throw new Error(`cannot be read safely (${got.why}); the bound is ${MAX_CONFIG_BYTES} bytes`);
+  let c = got.text;
   if (c.charCodeAt(0) === 0xFEFF) c = c.slice(1);
   const cfg = JSON.parse(stripJsonc(c));
   const errors = validateConfig(cfg);
@@ -473,6 +480,18 @@ try {
   if (!drift.length) ok('plugin/ matches source (bin + lib + config + hooks + commands + manifest); nothing else leaked');
   else for (const d of drift) fail(d);
 } catch (e) { fail(`plugin/ dist check: ${e.message}`); }
+
+// the plugin folder's README (plugin/README.md, built from plugin-src/README.md) carries the directory minimum of 40 words.
+// A missing copy is named by the dist check above, so this only counts a copy that exists.
+try {
+  const README_MIN_WORDS = 40;
+  const readmeDist = path.join(repo, 'plugin', 'README.md');
+  if (fs.existsSync(readmeDist)) {
+    const words = fs.readFileSync(readmeDist, 'utf8').split(/\s+/).filter(Boolean).length;
+    if (words < README_MIN_WORDS) fail(`plugin/README.md is ${words} words (the directory minimum is ${README_MIN_WORDS})`);
+    else ok(`plugin/README.md: ${words} words (minimum ${README_MIN_WORDS})`);
+  }
+} catch (e) { fail(`plugin/README.md word count: ${e.message}`); }
 
 console.log('version pins (.github/ISSUE_TEMPLATE):');
 // Mirrors CoalMine's checkVersionPins (scripts-quality.md doc-transition gate): any

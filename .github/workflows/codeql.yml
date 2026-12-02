@@ -10,7 +10,7 @@ name: CodeQL
 # classification therefore lives in a STEP, and the expensive CodeQL steps are what skip.
 #
 # THE ASYMMETRY WITH ci.yml IS INTENTIONAL AND MUST BE PRESERVED: CodeQL skips ALL markdown
-# (`**.md`), CI skips only the six NON-SHIPPED docs. A shipped `commands/*.md` reaches
+# (`**.md`), CI skips only the seven NON-SHIPPED docs. A shipped `commands/*.md` reaches
 # plugin/, so CI must run dist-sync on it; no markdown ever needs a security scan. Widening
 # this list to match CI's, or narrowing CI's to match this, silently drops coverage.
 
@@ -81,7 +81,7 @@ jobs:
           while IFS= read -r f; do
             [ -z "$f" ] && continue
             case "$f" in
-              *.md|LICENSE) ;;
+              *.md|LICENSE|NOTICE) ;;
               *) docs_only=false ;;
             esac
           done <<< "$changed"
@@ -89,13 +89,13 @@ jobs:
           echo "changed=$(echo "$changed" | tr '\n' ' ')" >> "$GITHUB_OUTPUT"
 
       - if: steps.classify.outputs.docs_only != 'true'
-        uses: github/codeql-action/init@2892aa5e19bbd11bc0cff5427e3b750a04d9e3c2 # v4
+        uses: github/codeql-action/init@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
         with:
           languages: javascript-typescript
           queries: security-and-quality
       - id: analyze
         if: steps.classify.outputs.docs_only != 'true'
-        uses: github/codeql-action/analyze@2892aa5e19bbd11bc0cff5427e3b750a04d9e3c2 # v4
+        uses: github/codeql-action/analyze@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
 
       - name: honest verdict
         if: always()
@@ -147,7 +147,7 @@ jobs:
           {
             echo "## CodeQL — NO ANALYSIS RAN. This is not a clean bill of health."
             echo
-            echo "Every changed file is markdown or LICENSE, so CodeQL was not initialised:"
+            echo "Every changed file is markdown, LICENSE or NOTICE, so CodeQL was not initialised:"
             echo "**no query was executed and no SARIF was uploaded** for this push. Read"
             echo "it as *'there was nothing to analyze'*, never as *'the analysis passed'*."
             echo

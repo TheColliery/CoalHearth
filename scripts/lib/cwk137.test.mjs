@@ -134,7 +134,7 @@ test('CWK-137: an over-bound GLOBAL config is skipped and reported (both twins)'
   }
 });
 
-test('CWK-137: a project config reached through a junction/symlink that ESCAPES the project is refused; one that stays inside is honored (both twins)', (t) => {
+test('CWK-137: a project config reached through a junction/symlink that ESCAPES the project is refused; one that stays inside is refused too since CWK2-037, the folder pin (both twins)', (t) => {
   const root = project(t);
   const home = mk(t);
   const outside = mk(t, 'ch-cwk137-out-');
@@ -154,12 +154,13 @@ test('CWK-137: a project config reached through a junction/symlink that ESCAPES 
     assert.equal(merged.journal, undefined, name + ': a config outside the project is never loaded through the link');
     assert.deepEqual(unreadableOf(api, { cwd: root, home }), [unreadableLine(cfg, 'unreadable')], name);
   }
-  // control: the same link aimed INSIDE the project stays allowed
+  // CWK2-037: the same link aimed INSIDE the project is refused too (this leg used to assert 'honored'); the real folder chain is the control (lib/folder-pin.test.js)
   removeLink(path.join(root, '.claude', 'coal'), root, path.join(outside, 'coal', 'coalhearth.json'));
   assert.ok(link(inside, path.join(root, '.claude', 'coal'), true));
   for (const [name, api] of TWINS) {
     const merged = api.loadMergedConfig ? api.loadMergedConfig({ cwd: root, home }) : api.loadConfig({ cwd: root, home });
-    assert.equal(merged.journal.atomicityRetries, 4, name + ': a contained link is honored');
+    assert.equal(merged.journal, undefined, name + ': a contained link is refused since CWK2-037');
+    assert.deepEqual(unreadableOf(api, { cwd: root, home }), [unreadableLine(cfg, 'unreadable')], name);
   }
 });
 
@@ -316,17 +317,29 @@ test('CWK-137: an over-bound update stamp is SKIPPED (the check reads as due), a
 
 // ---- the root wiring, on EVERY OS (the link is pretended, so a Windows box without symlink privilege still proves it) ----
 // `file` is a real regular file in the sandbox that lstat/realpath are TOLD is a link resolving to `target`.
+// A link as the reader sees one: the name's lstat reports a link, its realpath is `target`, and the open follows to `target` (as a real link does),
+// so the identity and the bytes both come from the target. (r29nz: the open used to stay on the name, so a fake that changed only the lstat
+// and the realpath read the name's own bytes; a reader that takes the identity from the path it admitted refuses that mismatch, correctly.)
+// The injected link answers are keyed on the name's GIVEN spelling and its RESOLVED one (the reader asks the resolved path after a realpath; an 8.3
+// short name or a junction makes the two differ, r29nz-win). The real realpath is captured at load, before pretendLink patches it.
+const REAL_NATIVE_CWK137 = fs.realpathSync.native;
+function sameEntryOf(f, p) {
+  return typeof p === 'string' && (path.resolve(p) === path.resolve(f) || path.resolve(p) === REAL_NATIVE_CWK137.call(fs, f));
+}
 function pretendLink(file, target) {
-  const real = { lstat: fs.lstatSync, native: fs.realpathSync.native };
+  const real = { lstat: fs.lstatSync, native: fs.realpathSync.native, open: fs.openSync };
   fs.lstatSync = function (p, ...a) {
     const st = real.lstat.call(this, p, ...a);
-    return typeof p === 'string' && path.resolve(p) === path.resolve(file)
+    return sameEntryOf(file, p)
       ? Object.assign(Object.create(Object.getPrototypeOf(st)), st, { isSymbolicLink: () => true, isFile: () => false }) : st;
   };
   fs.realpathSync.native = function (p, ...a) {
-    return typeof p === 'string' && path.resolve(p) === path.resolve(file) ? target : real.native.call(this, p, ...a);
+    return sameEntryOf(file, p) ? target : real.native.call(this, p, ...a);
   };
-  return () => { fs.lstatSync = real.lstat; fs.realpathSync.native = real.native; };
+  fs.openSync = function (p, ...a) {
+    return real.open.call(this, sameEntryOf(file, p) ? target : p, ...a);
+  };
+  return () => { fs.lstatSync = real.lstat; fs.realpathSync.native = real.native; fs.openSync = real.open; };
 }
 
 test('CWK-137 (any OS): AGENTS.md and task.md are read CONTAINED in the workspace -- a link out is refused, a link inside is honored', (t) => {
@@ -340,6 +353,7 @@ test('CWK-137 (any OS): AGENTS.md and task.md are read CONTAINED in the workspac
       const s = buildStateSnapshot(dir);
       assert.deepEqual(f === 'AGENTS.md' ? s.activePlan.constraints : [s.activePlan.goal], f === 'AGENTS.md' ? [] : [''], f + ' through an escaping link');
     } finally { restore(); }
+    fs.copyFileSync(path.join(dir, f), path.join(dir, 'CLAUDE.md')); // the contained link's target holds the same text the name is claimed to hold
     const restoreIn = pretendLink(path.join(dir, f), path.join(dir, 'CLAUDE.md'));
     try {
       const s = buildStateSnapshot(dir);
@@ -359,6 +373,7 @@ test('CWK-137 (any OS): the journal is read CONTAINED in its output dir -- a lin
     assert.equal(new ResumeEngine({ outputDirectory: dir }, {}, dir).detectAbortedSession(), null, 'detect through an escaping link');
     assert.equal(new HandoffJournal({ outputDirectory: dir }, dir)._loadOrQuarantine(), null, 'update path through an escaping link');
   } finally { restore(); }
+  fs.writeFileSync(path.join(dir, 'real.json'), JSON.stringify({ status: 'in_progress', sessionId: 'seen' })); // the contained link's target
   const restoreIn = pretendLink(j, path.join(dir, 'real.json'));
   try {
     assert.equal(new ResumeEngine({ outputDirectory: dir }, {}, dir).detectAbortedSession().sessionId, 'seen', 'a contained link is honored');
@@ -510,14 +525,18 @@ test('CWK-137: configure never writes THROUGH a directory link at .claude that l
   assert.match(r.stderr, /Remove the link/i, 'says what to do next');
 });
 
-test('CWK-137 (control): a directory link at .claude that stays INSIDE the project is written through normally', (t) => {
+test('CWK-137 + CWK2-037: a directory link at .claude that stays INSIDE the project is REFUSED by the writer too (it used to be written through; the folder pin refuses any link on the chain)', (t) => {
   const root = project(t);
   const inside = path.join(root, 'real-claude');
   fs.mkdirSync(inside);
   if (!link(inside, path.join(root, '.claude'), true)) { t.skip('directory symlink/junction not permitted on this volume (' + process.platform + ')'); return; }
   const r = configure(root, ['--language', 'th']);
-  assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.equal(JSON.parse(fs.readFileSync(path.join(inside, 'coal', 'coalhearth.json'), 'utf8')).language, 'th');
+  // t121: observe the refusal itself (assertRefusal in scripts/folder-pin.test.mjs): the spawn completed, the exact status configure.mjs sets, and the message that names the refusal.
+  assert.equal(r.error, undefined, 'the spawn itself must complete: ' + (r.error && r.error.message));
+  assert.equal(r.signal, null, 'the child was not killed by a signal: ' + r.signal);
+  assert.equal(r.status, 1, 'configure.mjs refuses with exit status 1, got ' + r.status + '\n' + r.stdout + r.stderr);
+  assert.match(r.stderr, /refused to write the config/, r.stderr);
+  assert.equal(fs.existsSync(path.join(inside, 'coal')), false, 'nothing landed in the link target');
 });
 
 test('CWK-137: configure never writes THROUGH a hard link at the config path -- the entry is replaced, the other name keeps its bytes', (t) => {
@@ -603,6 +622,40 @@ test('CWK-137: configure never READS a project config through a directory link t
   assert.equal(r.status, 1, r.stdout + r.stderr);
   assert.equal(fs.readFileSync(path.join(outside, 'coal', 'coalhearth.json'), 'utf8'), planted, 'the file outside is untouched');
   assert.match(r.stderr, /cannot be read safely \(refused\)/, 'the escaping read is refused, not merged into a rewrite');
+});
+
+// 18h fixback LOW-4: a link at the config path whose target is in ANOTHER folder inside the project is refused by the entry rule (CWK2-026), and the message must name that cause.
+// The link is INJECTED by a --require preload (lstat/stat/realpath.native/open answer for the entry as if it were a symlink), so the leg runs where a file symlink is refused.
+test('CWK2-026: configure refuses a config-path link to a file in ANOTHER project folder, and the message names that cause', (t) => {
+  const root = project(t);
+  const target = path.join(root, 'elsewhere', 'coalhearth.json');
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.writeFileSync(target, JSON.stringify({ language: 'fr' }));
+  fs.mkdirSync(path.dirname(OWN_CFG(root)), { recursive: true });
+  const pre = path.join(mk(t, 'ch-cwk137-pre-'), 'inject-link.cjs');
+  fs.writeFileSync(pre, [
+    "const fs = require('node:fs'); const path = require('node:path');",
+    "const entry = path.resolve(process.env.CH_FAKE_ENTRY); const target = process.env.CH_FAKE_TARGET;",
+    "const same = (p) => typeof p === 'string' && (path.resolve(p) === entry || path.resolve(p) === entryReal);",
+    "const lstat = fs.lstatSync, stat = fs.statSync, open = fs.openSync, rp = fs.realpathSync.native;",
+    "const entryReal = rp.call(fs, path.dirname(entry)) + path.sep + path.basename(entry);",
+    "fs.lstatSync = function (p, ...a) { return same(p) ? Object.assign(Object.create(lstat.call(fs, target)), { isSymbolicLink: () => true, isFile: () => false }) : lstat.call(this, p, ...a); };",
+    "fs.statSync = function (p, ...a) { return same(p) ? stat.call(this, target, ...a) : stat.call(this, p, ...a); };",
+    "fs.openSync = function (p, ...a) { return same(p) ? open.call(this, target, ...a) : open.call(this, p, ...a); };",
+    "fs.realpathSync.native = function (p, ...a) { return same(p) ? rp.call(this, target, ...a) : rp.call(this, p, ...a); };",
+  ].join(String.fromCharCode(10)));
+  // r23c (t207, the 18r LOW-2): the preload rides argv, not NODE_OPTIONS. NODE_OPTIONS splits on spaces unless quoted,
+  // so a TEMP folder with a space in its name (os.tmpdir() here) broke the --require path and the child died before the
+  // assertion. argv entries are passed whole, and the preload still applies to this configure process.
+  const r = spawnSync(process.execPath, ['--require', pre, CONFIGURE, '--language', 'th'], {
+    cwd: root, encoding: 'utf8', timeout: 60000,
+    env: { ...sandboxedEnv({ CH_FAKE_ENTRY: OWN_CFG(root), CH_FAKE_TARGET: target }), NODE_OPTIONS: '--max-old-space-size=2048' },
+  });
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stderr, /cannot be read safely \(refused\)/);
+  assert.match(r.stderr, /a link to a file outside the project or in another folder/, 'names the cross-folder cause');
+  assert.equal(fs.existsSync(OWN_CFG(root)), false, 'nothing was written at the config path');
+  assert.equal(fs.readFileSync(target, 'utf8'), JSON.stringify({ language: 'fr' }), 'the link target is untouched');
 });
 
 // R14 FIXBACK (INSPECT LOW-1, M8c): the write guard fails CLOSED on a root it cannot resolve, exactly like its read-side twin.
@@ -712,6 +765,22 @@ test('FB2 phantom: the pin is asked before every delete and before the rmdir (to
   assert.deepEqual(fs.existsSync(legacy), false, 'an ordinary phantom is still mopped and its folder removed');
 });
 
+// The trusted registry (CWK2-078): the sweep removes only what CoalHearth placed. The fixture points CLAUDE_CONFIG_DIR at a throwaway
+// folder and names the artifacts it planted there; the variable is restored when the leg ends.
+// The sweep compares native real paths. An entry is the native real path of the artifact's folder plus its own name: realpath of the
+// artifact itself would name a link artifact's target.
+const realEntry = (p) => path.join(fs.realpathSync.native(path.dirname(p)), path.basename(p));
+function trustPlanted(t, paths) {
+  const cfg = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ch-cfg-')));
+  fs.mkdirSync(path.join(cfg, 'coal', 'coalhearth'), { recursive: true });
+  fs.writeFileSync(path.join(cfg, 'coal', 'coalhearth', 'owned-artifacts.json'), JSON.stringify(paths.map(realEntry)));
+  const prev = process.env.CLAUDE_CONFIG_DIR;
+  process.env.CLAUDE_CONFIG_DIR = cfg;
+  t.after(() => {
+    if (prev === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = prev;
+    fs.rmSync(cfg, { recursive: true, force: true });
+  });
+}
 function sweepFixture(t, relDir, names, asDirs) {
   const root = project(t);
   const owned = path.join(root, relDir);
@@ -720,6 +789,7 @@ function sweepFixture(t, relDir, names, asDirs) {
   const otherRoot = path.join(root, 'otherdir'); // another directory OF THE SAME PROJECT: the per-file containment check cannot tell it from the owned one
   fs.mkdirSync(otherRoot);
   for (const n of [...names, 'keep.mjs']) { if (asDirs && n !== 'keep.mjs') { fs.mkdirSync(path.join(otherRoot, n)); fs.writeFileSync(path.join(otherRoot, n, 'f.txt'), 'x'); } else fs.writeFileSync(path.join(otherRoot, n), n); }
+  trustPlanted(t, names.map((n) => path.join(owned, n)));
   const e = new ResumeEngine({}, {}, root);
   return { root, owned, otherRoot, run: () => e.sweepOrphans(root) };
 }
@@ -778,7 +848,9 @@ test('FB2 construct: a link swapped in between the mkdir and the self-ignore wri
   assert.deepEqual(fs.readdirSync(other), [], 'no self-ignore file in the swap target');
 });
 
-test('FB2 construct (control): an ordinary construction asks twice and still plants the self-ignore file', (t) => {
+// r29cw BUILD 2: the count moved from 2 to 3 on purpose. A first construction has no .gitignore yet, so the write path runs, and the
+// folder pin is asked again before the self-ignore rename (the third act, after the mkdir check and the check after it).
+test('FB2 construct (control): an ordinary construction asks three times (mkdir, after mkdir, before the self-ignore rename) and still plants the self-ignore file', (t) => {
   const root = project(t);
   const folder = path.join(root, '.claude', 'coalhearth');
   fs.mkdirSync(folder, { recursive: true });
@@ -787,6 +859,23 @@ test('FB2 construct (control): an ordinary construction asks twice and still pla
   let got;
   try { got = containedOutputDir(undefined, root); } finally { w.restore(); }
   assert.equal(got, folder);
-  assert.equal(w.calls(), 2);
+  assert.equal(w.calls(), 3);
   assert.equal(fs.readFileSync(path.join(folder, '.gitignore'), 'utf8'), '*\n');
+});
+
+// T-29cy-2: the pin asked before the self-ignore rename is the one that refuses a folder swapped at the last moment. Without it the rename goes
+// through the link, finds no temp there, and the final read of the name (through the link) reads absent, which the best-effort rule takes as usable.
+test('FB2 construct: a link swapped in at the third pin (just before the self-ignore rename) is refused: null, and the swap target stays empty', (t) => {
+  if (!canLinkDirs(t)) { t.skip('directory symlink/junction not permitted on this volume (' + process.platform + ')'); return; }
+  const root = project(t);
+  const folder = path.join(root, '.claude', 'coalhearth');
+  fs.mkdirSync(folder, { recursive: true });
+  const other = mk(t, 'ch-fb2-ign3-');
+  const { containedOutputDir } = require('../../lib/contained-dir.js');
+  const w = watchRealpath(folder, { swapBefore: 3, swap: () => swapDirForLink(folder, other) }); // 1 the check before the mkdir, 2 after it, 3 the pin before the self-ignore rename
+  let got;
+  try { got = containedOutputDir(undefined, root); } finally { w.restore(); }
+  assert.ok(w.swapped(), 'the third answer was asked, i.e. the pin stood before the self-ignore rename');
+  assert.equal(got, null, 'fail closed: no journal folder this session');
+  assert.deepEqual(fs.readdirSync(other), [], 'no self-ignore file in the swap target');
 });
