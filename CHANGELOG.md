@@ -9,10 +9,10 @@ Temp files are removed only by the call that made them
 The plugin dist changes in `lib/repo-fs.js`, `lib/handoff-journal.js`, `lib/contained-dir.js`, `lib/load-config.js` and `bin/session-start.js`. There is no `### Added` entry, so this is a PATCH release.
 
 ### Security
+- **A journal save whose final rename fails no longer leaves its temp behind.** A cloned repository that tracks a folder at `.claude/coalhearth/session_handoff.json` triggers it: every save fails and leaves one temp per hook run, without bound. Affected: from 0.1.0-beta.1 through 2.9.0; fixed in 2.9.1.
 - **A temp file is named at random, created exclusively, and removed only by the call that made it.** A call could remove a file it had not made: a file planted at `<target>.<pid>.tmp` beside a config, or in the journal folder, was removed whenever a call met it, the write succeeding or not, and a planted name in the journal folder kept the self-ignore file from being written, so the journal could be committed. This corrects the [2.8.2] entry, which says those removals never touch a name the call did not create; that was false before this release. `SECURITY.md` now names the windows that remain.
 
 ### Fixed
-- A journal save that fails no longer leaves its temp behind. One was left for each hook run that failed, without bound.
 - The update stamp is written through a temp file and renamed into place. It was written in place, so an interrupted write could leave it torn.
 - `physical()` names a path by its native realpath, so an 8.3 spelling of the home or working folder no longer escapes the config walk's bound.
 - *Maintainers only:* the release gate's two git calls in `scripts/verify.mjs` carry a 120-second deadline. A call that hits it fails the gate by name: the tracked-file listing prints a FAIL saying the pointer check did not run, and the gitignore check prints a FAIL saying it timed out before it answered.
