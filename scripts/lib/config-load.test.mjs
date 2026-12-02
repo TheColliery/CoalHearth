@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { findProjectRoot, projectConfigPath, loadMergedConfig } from './config-load.mjs';
+import { findProjectRoot, projectConfigPath, loadMergedConfig, physical } from './config-load.mjs';
 import * as twin from './config-load.mjs'; // UMB-133: namespace import so a missing export fails PER TEST, not at link time
 import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
@@ -993,3 +993,11 @@ test('08a FIXBACK 1: a project journal that is NOT a group leaves the global jou
     for (const [name, api] of CJS_ESM) assert.deepEqual(mergedOf(api, { cwd: sub, home }).journal, { outputDirectory: 'custom/journal', atomicityRetries: 2 }, name + ' ' + JSON.stringify(odd));
   }
 });
+
+test('physical() names a path by its native realpath, and falls back to a lexical resolve for an absent path (r35a T-29tl-2)', () => {
+  const tmp = os.tmpdir();
+  assert.equal(physical(tmp), fs.realpathSync.native(tmp));
+  const absent = path.join(tmp, 'coalhearth-absent-' + process.pid + '-' + Date.now());
+  assert.equal(physical(absent), path.resolve(absent));
+});
+
