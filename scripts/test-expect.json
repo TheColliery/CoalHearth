@@ -55,7 +55,7 @@
     "lib/temp-name.test.js": 4,
     "scripts/lib/temp-name.test.mjs": 1,
     "bin/session-start-stamp.test.js": 1,
-    "scripts/security-doc.test.mjs": 12
+    "scripts/security-doc.test.mjs": 13
   },
   "names": {
     "scripts/lib/git-env-census.test.mjs": [
