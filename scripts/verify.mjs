@@ -319,7 +319,7 @@ const readOrNull = (p) => { try { return fs.readFileSync(p, 'utf8'); } catch { r
 
 console.log('pointer drift:');
 try {
-  const { checkPointers, deriveCandidateRoots, applyCheckIgnoreProbe, collectSurfaces, DEFAULT_SURFACE_PLAN } = await import(pathToFileURL(path.join(repo, 'scripts', 'lib', 'pointer-check.mjs')).href);
+  const { checkPointers, deriveCandidateRoots, applyCheckIgnoreProbe, collectSurfaces, DEFAULT_SURFACE_PLAN, isGitTimeout } = await import(pathToFileURL(path.join(repo, 'scripts', 'lib', 'pointer-check.mjs')).href);
   const { projectConfigCandidates } = await import(pathToFileURL(path.join(repo, 'scripts', 'lib', 'config-load.mjs')).href);
   const { execFileSync, spawnSync } = await import('node:child_process');
   const os = await import('node:os');
@@ -337,6 +337,7 @@ try {
   // with no .git -- the same fixture that caught the config-key gate's scope gap.
   let trackedList = null;
   let gitWhy = '';
+  let gitTimedOut = false; // r35a L6: a deadline is a FAILURE, named as a timeout, never "not a git repository"
   try {
     // stderr is SWALLOWED, not inherited: without this, `fatal: not a git repository` prints
     // above the gate's own line and reads as a crash rather than a degrade (INSPECT LOW-2).
@@ -352,12 +353,15 @@ try {
     // "git is unavailable" for both cases; measured in this room's own fixture -- a plain
     // directory copy with git ON PATH -- git was present and the truth was "not a git repo".
     // Keyed on e.code per node/runtime.md 7 (error.code is stable, error.message is not).
-    gitWhy = e && e.code === 'ENOENT'
+    gitTimedOut = isGitTimeout(e);
+    gitWhy = gitTimedOut ? 'git ls-files did not finish within its deadline' : e && e.code === 'ENOENT'
       ? 'git is not installed here'
       : 'this directory is not a git repository';
     trackedList = null;
   }
-  if (trackedList === null) {
+  if (trackedList === null && gitTimedOut) {
+    fail(`pointer drift NOT CHECKED: ${gitWhy} (120 s) -- the check did not run`);
+  } else if (trackedList === null) {
     console.log(`  --   pointer drift NOT CHECKED: ${gitWhy}, and "reachable from a clone" is a question only git can answer`);
   } else {
   const tracked = new Set(trackedList);

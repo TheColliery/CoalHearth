@@ -298,6 +298,13 @@ export function deriveCandidateRoots({ surfaces = [], agentHomes = new Set() }) 
   return { candidateRoots, toProbe, homesHeldOut };
 }
 
+// A DEADLINE a git child hit (r35a L6; verify.mjs gives every git call one, T-29tl-5). execFileSync and spawnSync both report
+// ETIMEDOUT, and a kill signal comes with no status. A caller names a timeout from this, never a missing repository or a
+// failed spawn.
+export function isGitTimeout(e) {
+  return !!e && (e.code === 'ETIMEDOUT' || (!!e.signal && e.status == null));
+}
+
 // CHECK-IGNORE CLASSIFIER (CWK-090 fix 1), pure -- takes the exact shape a
 // `spawnSync('git', ['check-ignore', '--stdin'], {...})` result carries and answers ONE
 // question: did this run actually tell us anything? Exit 0 and exit 1 both SUCCEED (1 =
@@ -314,6 +321,9 @@ export function deriveCandidateRoots({ surfaces = [], agentHomes = new Set() }) 
 // write failed, so git may not have seen every path); 0 or 1 alone = clean. Read by error.code only where it is
 // read at all, never by error.message (node/runtime.md §7).
 export function classifyCheckIgnoreResult(ci) {
+  if (ci.error && ci.error.code === 'ETIMEDOUT') {
+    return { ok: false, message: 'git check-ignore --stdin timed out before it answered (the deadline) -- cannot tell which cited roots are gitignored' };
+  }
   if (ci.status === null || ci.status === undefined) {
     const signalNote = ci.signal ? ` (signal ${ci.signal})` : '';
     return { ok: false, message: `git check-ignore --stdin failed to spawn${signalNote}: ${ci.error ? ci.error.message : 'no status and no error -- unrecognized shape'}` };

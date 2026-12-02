@@ -14,7 +14,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { gitEnv } from './git-env.mjs';
-import { pointerCandidates, checkPointers, looksPathShaped, deriveCandidateRoots, classifyCheckIgnoreResult, applyCheckIgnoreProbe } from './pointer-check.mjs';
+import { pointerCandidates, checkPointers, looksPathShaped, deriveCandidateRoots, classifyCheckIgnoreResult, applyCheckIgnoreProbe, isGitTimeout } from './pointer-check.mjs';
 
 // PROBE_SUFFIX, the SAME literal verify.mjs feeds — a shared helper so a test drives the
 // exact discover-then-probe pipeline the gate runs, never a hand-simplified stand-in.
@@ -524,4 +524,21 @@ test('fence: an UNCLOSED fence runs to the end of the document (CommonMark), and
 
 test('fence: CRLF text is handled the same', () => {
   assert.deepEqual(pointerCandidates('```\r\n`lib/inside.js`\r\n```\r\n`lib/outside.js`\r\n'), ['lib/outside.js']);
+});
+
+// ---------------------------------------------------------------- r35a L6: a git child that hit its deadline is named as one
+test('r35a L6: a check-ignore child that hit its deadline is NAMED as a timeout, never as a failed spawn', () => {
+  const timedOut = Object.assign(new Error('spawnSync git ETIMEDOUT'), { code: 'ETIMEDOUT' });
+  const v = classifyCheckIgnoreResult({ error: timedOut, status: null, signal: 'SIGTERM', stdout: '', stderr: '' });
+  assert.equal(v.ok, false);
+  assert.match(v.message, /timed out/);
+  assert.doesNotMatch(v.message, /failed to spawn/);
+});
+
+test('r35a L6: isGitTimeout is true for a deadline (ETIMEDOUT) or a kill signal with no status; false for a missing git, a normal exit, and no error', () => {
+  assert.equal(isGitTimeout({ code: 'ETIMEDOUT', status: null, signal: 'SIGTERM' }), true);
+  assert.equal(isGitTimeout({ status: null, signal: 'SIGTERM' }), true);
+  assert.equal(isGitTimeout({ code: 'ENOENT' }), false);
+  assert.equal(isGitTimeout({ status: 128, signal: null }), false);
+  assert.equal(isGitTimeout(undefined), false);
 });
