@@ -16,8 +16,9 @@ delete process.env.CLAUDE_CONFIG_DIR;
 
 function mkSandboxHome() {
   // realpath the sandbox: findProjectRoot compares PHYSICAL paths (macOS tmpdir is a
-  // /var -> /private/var symlink), so the test's dirs must be physical to agree on every OS.
-  return fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'coalhearth-test-')));
+  // /var -> /private/var symlink), so the test's dirs must be physical to agree on every OS. The NATIVE realpath, the
+  // resolver physical() uses: plain realpathSync keeps a Windows 8.3 short name (RUNNER~1), which physical() expands.
+  return fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'coalhearth-test-')));
 }
 
 test('findProjectRoot stops at home and never walks above it', (t) => {
