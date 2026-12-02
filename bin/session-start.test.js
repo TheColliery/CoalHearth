@@ -19,9 +19,10 @@ function sandbox() {
   // /private/var form. Resolving here keeps the paths we pass and assert against
   // in the SAME physical form the hook sees, so a lexical path.relative in the
   // hook (modifiedFiles) yields the clean relative path the assertions expect
-  // (ROOT2/H3). No-op off macOS; matches every other sandbox helper in the repo.
-  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'coalhearth-ss-home-')));
-  const cwd = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'coalhearth-ss-cwd-')));
+  // (ROOT2/H3). No-op off macOS; matches every other sandbox helper in the repo. The NATIVE realpath, the resolver the
+  // hook's config notices print through: plain realpathSync keeps a Windows 8.3 short name, which the notices expand.
+  const home = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'coalhearth-ss-home-')));
+  const cwd = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'coalhearth-ss-cwd-')));
   // A real project marker (hooks-safety.md §8 phantom-slug law): containedOutputDir's
   // auto-anchor walk now requires one between cwd and home, or it fails closed (no
   // journal at all) instead of defaulting to raw cwd. `home` deliberately stays
