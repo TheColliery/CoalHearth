@@ -11,7 +11,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { ResumeEngine } = require('../lib/resume-engine.js');
 const { findWorkspaceRoot } = require('../lib/contained-dir.js');
-const { readRepoFileBounded, MAX_STAMP_BYTES } = require('../lib/repo-fs.js');
+const { readRepoFileBounded, writeTempExclusive, MAX_STAMP_BYTES } = require('../lib/repo-fs.js');
 // Shared with post-tool-use.js — both hooks MUST resolve the journal dir IDENTICALLY
 // (this honors CLAUDE_CONFIG_DIR). The earlier inline copy hardcoded '.claude', so a
 // custom config dir silently diverged the WRITE path (post-tool) from the READ path
@@ -48,11 +48,16 @@ function updateDue(config) {
     }
     const now = Date.now();
     if (last && now - last < days * 86400000) return false; // inside the window: not due
+    // T-29tl-3 (r35a): the stamp goes through a temp and a rename, never an in-place write, so a link at the name is replaced, not written through.
+    let temp = null;
     try {
       fs.mkdirSync(path.dirname(stamp), { recursive: true });
-      fs.writeFileSync(stamp, String(now));
+      temp = writeTempExclusive(stamp, String(now));
+      fs.renameSync(temp, stamp);
+      temp = null;
       try { fs.rmSync(oldStamp, { force: true }); } catch {} // best-effort, no-old-version-leftover
     } catch {} // schedule: stamp the check now
+    finally { if (temp !== null) { try { fs.rmSync(temp, { force: true }); } catch {} } }
     return true; // due — first run (last === 0) or the window has elapsed
   } catch { return false; }
 }

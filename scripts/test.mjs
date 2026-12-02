@@ -81,6 +81,7 @@ const TESTS = [
   'lib/repo-fs-linkretarget.test.js',
   'lib/repo-fs-t82.test.js',
   'bin/session-start.test.js',
+  'bin/session-start-stamp.test.js',
   'bin/post-tool-use.test.js',
   'bin/user-prompt-submit.test.js',
   'bin/user-prompt-submit-identity.test.js',
