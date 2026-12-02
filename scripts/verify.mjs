@@ -346,7 +346,7 @@ try {
     // path under the default-on `core.quotepath`, so a Thai-named tracked file would round-
     // trip here as the literal 8-character octal-escaped string, never matching its own real
     // path.
-    trackedList = execFileSync('git', ['ls-files', '-z'], { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], env: REPO_GIT_ENV }).split('\0').filter(Boolean);
+    trackedList = execFileSync('git', ['ls-files', '-z'], { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], env: REPO_GIT_ENV, timeout: 120000 /* T-29tl-5 (r35a): a git child carries a deadline */ }).split('\0').filter(Boolean);
   } catch (e) {
     // NAME THE CAUSE THE PROBE ACTUALLY DETERMINED (INSPECT LOW-1). The first wording said
     // "git is unavailable" for both cases; measured in this room's own fixture -- a plain
@@ -406,7 +406,7 @@ try {
   const PROBE_SUFFIX = '/.pointer-check-probe';
   applyCheckIgnoreProbe({
     toProbe, PROBE_SUFFIX, ignoredRoots, fail,
-    runCheckIgnore: (input) => spawnSync('git', ['check-ignore', '--stdin'], { cwd: repo, encoding: 'utf8', input, env: REPO_GIT_ENV }),
+    runCheckIgnore: (input) => spawnSync('git', ['check-ignore', '--stdin'], { cwd: repo, encoding: 'utf8', input, env: REPO_GIT_ENV, timeout: 120000 /* T-29tl-5 (r35a): a git child carries a deadline */ }),
   });
 
   // CHANGELOG.md NOW CARRIES `historyOnly: true` (DEFAULT_SURFACE_PLAN, CWK-090 fix 3) --
