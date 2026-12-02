@@ -52,6 +52,7 @@ const TESTS = [
   'scripts/lib/hooks.test.mjs',
   'scripts/lib/cwk137.test.mjs',
   'scripts/lib/temp-name.test.mjs',
+  'scripts/security-doc.test.mjs',
   'scripts/lib/engine.test.mjs',
   'scripts/lib/wave-run.test.mjs',
   'scripts/lib/suite-run.test.mjs',
