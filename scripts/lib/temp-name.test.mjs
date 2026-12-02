@@ -19,7 +19,7 @@ function nextTempNames(t, hexes) {
   t.after(() => { crypto.randomBytes = real; });
 }
 
-test('r35a M1: writeRepoFile refuses a name taken at the next temp name: it throws EEXIST, the target keeps its bytes, the name is left', (t) => {
+test('writeRepoFile refuses a name taken at the next temp name: it throws EEXIST, the target keeps its bytes, the name is left', (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'coalhearth-tnm-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const target = path.join(root, 'config.json');

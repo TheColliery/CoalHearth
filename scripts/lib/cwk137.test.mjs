@@ -383,7 +383,7 @@ test('CWK-137 (any OS): the journal is read CONTAINED in its output dir -- a lin
 });
 
 // ---- the journal's temp write (class 2): a link planted at the name the next temp will take was WRITTEN THROUGH ----------
-// The temp name is `<target>.<random>.tmp` (r35a C3). Each test holds the names the next calls draw (nextTempNames), so it
+// The temp name is `<target>.<random>.tmp`. Each test holds the names the next calls draw (nextTempNames), so it
 // can plant a link at the exact name a call is about to pick. A hard link works on any NTFS volume without privilege; the
 // symlink variant (what a cloned repo can actually commit) is capability-probed.
 const PLANT = 'a1a1a1a1a1a1a1a1';

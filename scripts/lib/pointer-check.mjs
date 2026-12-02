@@ -298,7 +298,7 @@ export function deriveCandidateRoots({ surfaces = [], agentHomes = new Set() }) 
   return { candidateRoots, toProbe, homesHeldOut };
 }
 
-// A DEADLINE a git child hit (r35a L6; verify.mjs gives every git call one, T-29tl-5). execFileSync and spawnSync both report
+// A DEADLINE a git child hit (verify.mjs gives every git call one). execFileSync and spawnSync both report
 // ETIMEDOUT, and a kill signal comes with no status. A caller names a timeout from this, never a missing repository or a
 // failed spawn.
 export function isGitTimeout(e) {

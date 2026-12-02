@@ -120,7 +120,7 @@ export function checkRepoWriteTarget(target, root) {
 // Create the directory, then replace `target` with `content` through a temp. `root` null = no containment (the user's
 // own global config, which dotfile managers legitimately link). `mode`, when given, is applied to the temp BEFORE the rename,
 // so the replacement never sits on the default bits (r29sm: a rename gave a 0600 global config back as 0644).
-// DIVERGENCE from CoalMine 02dff20 (CWK2-069): the temp is `<target>.<random>.tmp` (writeTempExclusive, CWK-137 R14, r35a C3): a name taken
+// DIVERGENCE from CoalMine 02dff20 (CWK2-069): the temp is `<target>.<random>.tmp` (writeTempExclusive): a name taken
 // by something else is a failure, never removed. The cleanup below removes only the temp this call made.
 export function writeRepoFile(target, content, root, mode) {
   if (root != null) checkRepoWriteTarget(target, root);

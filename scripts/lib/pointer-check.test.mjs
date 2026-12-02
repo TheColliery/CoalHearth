@@ -526,8 +526,8 @@ test('fence: CRLF text is handled the same', () => {
   assert.deepEqual(pointerCandidates('```\r\n`lib/inside.js`\r\n```\r\n`lib/outside.js`\r\n'), ['lib/outside.js']);
 });
 
-// ---------------------------------------------------------------- r35a L6: a git child that hit its deadline is named as one
-test('r35a L6: a check-ignore child that hit its deadline is NAMED as a timeout, never as a failed spawn', () => {
+// ---------------------------------------------------------------- a git child that hit its deadline is named as one
+test('a check-ignore child that hit its deadline is NAMED as a timeout, never as a failed spawn', () => {
   const timedOut = Object.assign(new Error('spawnSync git ETIMEDOUT'), { code: 'ETIMEDOUT' });
   const v = classifyCheckIgnoreResult({ error: timedOut, status: null, signal: 'SIGTERM', stdout: '', stderr: '' });
   assert.equal(v.ok, false);
@@ -535,7 +535,7 @@ test('r35a L6: a check-ignore child that hit its deadline is NAMED as a timeout,
   assert.doesNotMatch(v.message, /failed to spawn/);
 });
 
-test('r35a L6: isGitTimeout is true for a deadline (ETIMEDOUT) or a kill signal with no status; false for a missing git, a normal exit, and no error', () => {
+test('isGitTimeout is true for a deadline (ETIMEDOUT) or a kill signal with no status; false for a missing git, a normal exit, and no error', () => {
   assert.equal(isGitTimeout({ code: 'ETIMEDOUT', status: null, signal: 'SIGTERM' }), true);
   assert.equal(isGitTimeout({ status: null, signal: 'SIGTERM' }), true);
   assert.equal(isGitTimeout({ code: 'ENOENT' }), false);

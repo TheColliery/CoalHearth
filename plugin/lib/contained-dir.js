@@ -218,7 +218,7 @@ function selfIgnoreState(gi) {
 function ensureSelfIgnore(dir, stillPinned) {
   const gi = path.join(dir, '.gitignore');
   if (selfIgnoreState(gi) === 'own') return true; // the hot path: one lstat, one bounded descriptor read
-  // r35a C3 (T-35a-3): the temp is made by writeTempExclusive (a random name, created exclusive) and is removed only when
+  // The temp is made by writeTempExclusive (a random name, created exclusive) and is removed only when
   // this call made it; a name taken by something else is never removed here.
   let tmp = null;
   try {

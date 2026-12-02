@@ -1,5 +1,5 @@
 // Run: node --test bin/session-start-stamp.test.js
-// r35a T-29tl-3: the update stamp is replaced through a temp and a rename, never written in place. A hard link at the stamp's
+// The update stamp is replaced through a temp and a rename, never written in place. A hard link at the stamp's
 // name is the observable: an in-place write changes the bytes of the file the link names, a rename replaces the entry and
 // leaves that file alone. (An interrupted write is the same property: the old stamp is replaced whole or not at all.)
 // Each test spawns the real hook with HOME sandboxed (hooks-safety.md section 7).

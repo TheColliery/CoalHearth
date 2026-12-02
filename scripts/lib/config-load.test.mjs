@@ -994,7 +994,7 @@ test('08a FIXBACK 1: a project journal that is NOT a group leaves the global jou
   }
 });
 
-test('physical() names a path by its native realpath, and falls back to a lexical resolve for an absent path (r35a T-29tl-2)', () => {
+test('physical() names a path by its native realpath, and falls back to a lexical resolve for an absent path', () => {
   const tmp = os.tmpdir();
   assert.equal(physical(tmp), fs.realpathSync.native(tmp));
   const absent = path.join(tmp, 'coalhearth-absent-' + process.pid + '-' + Date.now());

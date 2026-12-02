@@ -48,7 +48,7 @@ function updateDue(config) {
     }
     const now = Date.now();
     if (last && now - last < days * 86400000) return false; // inside the window: not due
-    // T-29tl-3 (r35a): the stamp goes through a temp and a rename, never an in-place write, so a link at the name is replaced, not written through.
+    // The stamp goes through a temp and a rename, never an in-place write, so a link at the name is replaced, not written through.
     let temp = null;
     try {
       fs.mkdirSync(path.dirname(stamp), { recursive: true });
@@ -146,7 +146,7 @@ function main() {
       // but ordering still matters — mark resumed only AFTER a successful build, so a build that
       // somehow yields nothing does NOT leave the journal already 'resumed' with no block shown
       // (the permanently-unrecoverable bug). Mark BEFORE printing (v1.2.1 ordering) via the
-      // shared ATOMIC markResumed (per-pid temp+rename, H6/H7) so a read-only-fs failure is
+      // shared ATOMIC markResumed (temp+rename, H6/H7) so a read-only-fs failure is
       // detected and the honest "may repeat" note appended — never a silent re-inject loop.
       const prompt = engine.generateHandoffPrompt(aborted);
       const markedResumed = engine.markResumed(aborted);

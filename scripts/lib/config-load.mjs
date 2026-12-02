@@ -27,7 +27,7 @@ export function globalConfigPath(home = os.homedir()) {
 // raw symlink (/var/...), so a lexical `dir === homeAbs` NEVER matches and the walk
 // escapes above home. Same realpath discipline as sweepOrphans/_pruneOldLogs
 // (beta.3/beta.4); same fix as CoalFace v0.1.0-beta.2.
-// T-29tl-2 (r35a): the NATIVE realpath, which expands an 8.3 short name; plain realpathSync keeps one. The lexical fallback
+// The NATIVE realpath, which expands an 8.3 short name; plain realpathSync keeps one. The lexical fallback
 // stays: node/runtime.md section 4's EXCEPTION (this compare only bounds where a read-only walk stops; both sides take it).
 export function physical(p) {
   try { return fs.realpathSync.native(p); } catch { return path.resolve(p); }

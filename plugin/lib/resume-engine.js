@@ -14,7 +14,7 @@ const { readRepoFileBounded, MAX_CONFIG_BYTES, MAX_JOURNAL_BYTES } = require('./
 const { claudeBaseDir } = require('./load-config.js');
 const os = require('node:os');
 // One source of truth for the journal file layout + the atomic writer (H6/H7 one-flock:
-// mark-resumed and quarantine go through the SAME per-pid temp+rename as HandoffJournal.save).
+// mark-resumed and quarantine go through the SAME temp+rename as HandoffJournal.save).
 const { HandoffJournal, atomicWriteJournal, JOURNAL_NAME: JOURNAL_FILE, CORRUPT_NAME: CORRUPT_FILE } = require('./handoff-journal.js');
 const { parseJournal } = require('./journal-depth.js');
 
@@ -153,7 +153,7 @@ class ResumeEngine {
         // 08e FIXBACK 1 (t28 T3): ONE pin check used to cover both acts, so a link swapped in between the copy and the delete made the delete remove a file of the link's target. Each act
         // asks the pin on its own: the copy through atomicWriteJournal (a refused pin writes nothing and answers false), the delete right before the rmSync. The original goes only after a
         // copy that succeeded, so a refused or failed quarantine leaves the corrupt journal where it is (detectAbortedSession's JSON.parse guard keeps every boot clean either way).
-        if (!atomicWriteJournal(this.outputDir, CORRUPT_FILE, raw, this._pinned)) return false; // per-pid temp+rename (H6/H7)
+        if (!atomicWriteJournal(this.outputDir, CORRUPT_FILE, raw, this._pinned)) return false; // temp+rename (H6/H7)
         if (!this._pinned()) return false;
         fs.rmSync(journalPath, { force: true });
         return true;
@@ -166,7 +166,7 @@ class ResumeEngine {
 
   /**
    * Marks a detected journal `resumed` so a later boot won't re-detect it (and the
-   * contamination guard's status proxy holds for id-less sessions). ATOMIC (per-pid
+   * contamination guard's status proxy holds for id-less sessions). ATOMIC (temp+rename
    * temp+rename, H6/H7) — the old inline fs.writeFileSync in each hook wrote the live
    * journal directly, so a crash mid-write left a torn journal that then read as corrupt.
    * Fail-silent boolean: false on a read-only fs (the hook appends its honest "may repeat"

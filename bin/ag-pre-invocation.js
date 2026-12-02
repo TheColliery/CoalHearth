@@ -270,7 +270,7 @@ function main() {
 
   // BUILD first (H4): generateHandoffPrompt is array-coercion-safe, but mark resumed only
   // AFTER a successful build so a nothing-built path never leaves the journal 'resumed' with
-  // no block. Mark BEFORE emitting (v1.2.1 ordering) via the shared ATOMIC markResumed (per-pid
+  // no block. Mark BEFORE emitting (v1.2.1 ordering) via the shared ATOMIC markResumed (temp+rename
   // temp+rename, H6/H7) so a read-only-fs failure is reported, never a silent re-inject loop.
   let prompt = engine.generateHandoffPrompt(aborted);
   if (!prompt) return;
