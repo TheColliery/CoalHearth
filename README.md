@@ -131,7 +131,7 @@ The journal is written only in a project that has a `.git` folder or a `.coalhea
 
 Install as a native plugin, by one of three routes:
 
-- **User-wide folder:** a git clone of the repository at `~/.gemini/config/plugins/coalhearth/` (measured on agy 1.5.9, 3 of 3 rounds: both hooks fired and a new conversation received the resume block; it applies to every project of that user).
+- **User-wide folder:** a git clone of the repository at `~/.gemini/config/plugins/coalhearth/` (measured on agy 1.5.9, 3 of 3 rounds: both hooks fired and a new conversation received the resume block; it applies to every project of that user). The clone follows the default branch, not a tag: a version bump there publishes that version (`plugin.json` on the default branch carries it), and the Release tag only announces it. To take a new version, run `git pull` in that folder; do not pin the clone to a tag.
 - **GitHub link:** `agy plugin install https://github.com/TheColliery/CoalHearth` (exit 0 on agy 1.4.10, 1.4.11 and 1.4.12). It puts the plugin in `~/.gemini/config/plugins/coalhearth/`, where `agy plugin list` shows it enabled. On agy 1.4.10 both hooks fired in a sandbox project; on agy 1.4.11 the install, list and validate were measured and no hook was fired; on agy 1.4.12 both hooks fired in a sandbox project.
 - **Folder copy:** copy the plugin folder to `<project>/.agents/plugins/coalhearth` (measured: both adapters fired and the resume block reached the model, on agy 1.4.10). A copy of the repository root and a `plugins.json` path entry were each measured to fire the journal leg (`PostToolUse`) only, so they are not a proven route for resume. Use a real directory: a Windows junction was not discovered (a symbolic link was not tried).
 
