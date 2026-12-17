@@ -2,6 +2,20 @@
 
 All notable changes to CoalHearth are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow SemVer (the canonical version lives in `.claude-plugin/plugin.json`).
 
+## [2.9.4] - 2026-12-17
+
+Only .git marks a project when home is the top of a disk
+
+Nothing changes unless your home folder is the top folder of a disk (`/`, a drive root such as `C:\`, or the top of a network share). The plugin dist changes in `lib/load-config.js` and `lib/project-root.js`, and in the plugin's manifests (`.claude-plugin/plugin.json`, `plugin.json`). There is no `### Added` entry, so this is a PATCH release.
+
+### Security
+- If your home folder is the top folder of a disk, every folder now counts as outside it: a config file alone no longer marks a project in a folder above the one the session started in, and such a folder no longer decides the project folder, its settings or its journal unless it can be confirmed as yours. Affected: from 0.1.0-beta.1 through 2.9.3; fixed in 2.9.4.
+  - Above the start folder only a `.git` counts, and only when you own both the folder and the `.git`. On Windows no owner can be read, so none counts there.
+  - A config file in a folder above the project is no longer read. One in the folder you opened is not read either when a `.git` that counts sits above it.
+  - No journal is kept unless the folder you opened has a `.git` or a `.coalhearth.json`, or a `.git` that counts sits above it. A journal left in another folder stays where it is and is not resumed.
+  - To get them back, start the session in the folder that holds the `.git`. If there is none, run `git init` in the project folder and start the session there.
+  - On Claude Code the session start names the folder on a `NOT READ:` line, except when the start folder has a config of its own and the folder above holds no journal.
+
 ## [2.9.3] - 2026-12-17
 
 A .git above the session folder counts only when it is yours
