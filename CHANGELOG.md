@@ -6,16 +6,18 @@ All notable changes to CoalHearth are documented here. Format follows [Keep a Ch
 
 Outside your home folder only .git marks the project root
 
-The plugin dist changes in `bin/post-tool-use.js`, `bin/session-start.js`, `bin/user-prompt-submit.js`, `lib/contained-dir.js`, `lib/journal-step.js`, `lib/load-config.js`, and the new `lib/project-root.js`. There is no `### Added` entry, so this is a PATCH release.
+The plugin dist changes in `bin/post-tool-use.js`, `bin/session-start.js`, `bin/user-prompt-submit.js`, `lib/contained-dir.js`, `lib/journal-step.js`, `lib/load-config.js` and `lib/resume-engine.js`, and the new `lib/one-line.js` and `lib/project-root.js`. There is no `### Added` entry, so this is a PATCH release.
 
-### Changed
-- A config file in a folder above the project is no longer read when that folder is outside your home folder. Outside home the project root is the nearest folder with `.git`; with no `.git`, only the folder the session started in is used. A journal kept at such a folder stays there and is not resumed. To keep the config, put it at `.claude/coal/coalhearth.json` in the project folder, or run `git init` in the folder that should be the project. On Claude Code the session start prints a `NOT READ:` line naming the folder. Inside your home folder nothing changes.
-- The project folder no longer follows the agent when it changes directory. On Claude Code it stays the folder the session started in.
+### Security
+- A config file in a folder outside both the project and your home folder no longer decides the project folder or its settings. Affected: from 0.1.0-beta.1 through 2.9.1; fixed in 2.9.2.
+  - Outside your home folder a config file in a folder above the project is no longer read. A config file in the folder you opened is no longer read either when a `.git` sits above it. With no `.git`, and the only marker in a folder above, no journal is recorded any more; the old journal stays where it is and is not resumed.
+  - To get them back: `git init` in the folder that is your project brings back its config and its journal. Moving the config to `.claude/coal/coalhearth.json` in the project folder brings back the config only.
+  - On Claude Code the session start names what it no longer reads, on a `NOT READ:` line. Inside your home folder the walk is the same as before.
 
 ### Fixed
-- The goal, checklist and constraints of the journal are kept after the agent changes directory. The hooks read the project Claude Code names, and the snapshot reads from the project root.
-- A subagent's outcome is taken from its reply: a string reply, or the text of its content blocks. Its output file is recorded too.
-- A subagent's status is read as a whole word. `incomplete` no longer reads as `completed`, and a status that is neither a completed nor a failed word is recorded as unknown.
+- The goal, checklist and constraints of the journal are kept after the agent changes directory. The hooks read the project Claude Code names, and the snapshot reads from the project root. A session opened in a package of a larger repository now reads the repository's `task.md` and `AGENTS.md`, not the package's. Two sessions with the same project folder, for example one folder with work in several worktrees, share its journal.
+- A subagent's outcome is taken from its reply: a string reply, or the text of its content blocks. Its output file is recorded too. A subagent's status is read as a whole word, so `incomplete` no longer reads as `completed`, and a status that is neither a completed nor a failed word is recorded as unknown.
+- In the recovery block and the notices, each subagent entry and each notice is one line. A line break in a value read from the journal, or in a folder name, no longer starts a new line.
 
 ## [2.9.1] - 2026-12-02
 

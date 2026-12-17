@@ -19,8 +19,7 @@ function isInside(dir, home) {
 
 /**
  * Walk up from physical(startDir) to the folder that marks a project. INSIDE home the caller's
- * `hasMarker` decides; OUTSIDE home only a `.git` does, so a config file in a folder the user does
- * not own (a shared or temp parent) is never taken as the project's. Stops at home and at the volume
+ * `hasMarker` decides; OUTSIDE home only a `.git` does, so a config file alone never marks a folder above the start. Stops at home and at the volume
  * root. Returns null when nothing matched.
  * @param {string} startDir
  * @param {string} home
