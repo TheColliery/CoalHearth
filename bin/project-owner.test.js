@@ -79,7 +79,7 @@ for (const bin of SINGLE_BINS) {
     const r = sessionStart(bin, start, env);
     assert.strictEqual(r.status, 0);
     assert.match(r.stdout, /NOT READ: .* has a \.git but could not be confirmed as yours, so no config or journal is read from it/);
-    assert.ok(r.stdout.includes(outer), 'the notice names the folder');
+    assert.ok(r.stdout.includes(outer + ' has a .git'), 'the notice names the folder whose .git was not confirmed');
     assert.doesNotMatch(r.stdout, /Language locked/, 'the config above is not read');
   });
 
@@ -109,6 +109,7 @@ for (const bin of SINGLE_BINS) {
     const before = sessionStart(bin, start, env);
     assert.strictEqual(before.status, 0);
     assert.match(before.stdout, /run git init in it and start the session there: its config and journal then count again/);
+    assert.ok(before.stdout.includes(outer + ' is outside your home folder'), 'the config line names the folder');
     assert.notStrictEqual(loadedLanguage(start, home), 'ja', 'the config above is not read from below');
     fs.mkdirSync(path.join(outer, '.git'));
     assert.strictEqual(loadedLanguage(outer, home), 'ja', 'the config is read once the folder has its own .git');
@@ -147,13 +148,14 @@ test('the ESM twin: a folder with no .git and no owner readable gets the line th
   const { home, outer, start } = layout(t);
   const lines = await twinNotices(t, { cwd: start, home, hasGetuid: false });
   assert.ok(lines.some((l) => /run git init in it and start the session there: its config and journal then count again/.test(l)), lines.join(' | '));
-  assert.ok(lines.some((l) => l.includes(outer)));
+  assert.ok(lines.some((l) => l.includes(outer + ' is outside your home folder')), lines.join(' | '));
 });
 
 test('the ESM twin: a .git another account owns gets the line that says no config or journal is read from it', async (t) => {
   const { home, outer, start } = layout(t, { outerGit: true });
   const lines = await twinNotices(t, { cwd: start, home, uids: { [path.join(outer, '.git').split(path.sep).join('/')]: 2000 } });
   assert.ok(lines.some((l) => /has a \.git but could not be confirmed as yours, so no config or journal is read from it; the project folder is now/.test(l)), lines.join(' | '));
+  assert.ok(lines.some((l) => l.includes(outer + ' has a .git')), lines.join(' | '));
 });
 
 // The journal-only line that names a .git. The start folder has its own canonical config (not a legacy marker), so it
@@ -169,5 +171,6 @@ for (const bin of SINGLE_BINS) {
     const r = sessionStart(bin, start, env);
     assert.strictEqual(r.status, 0);
     assert.match(r.stdout, /NOT READ: the journal in .* is not used, because its \.git could not be confirmed as yours/);
+    assert.ok(r.stdout.includes('the journal in ' + outer + ' is not used'), 'the journal line names the folder');
   });
 }

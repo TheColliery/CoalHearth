@@ -1031,4 +1031,5 @@ test('the ESM twin: a journal above a .git no owner can be read for is named, wi
   t.after(OWNER.install(fs, { hasGetuid: false }));
   const lines = twin.configNotices({ cwd: start, home });
   assert.ok(lines.some((l) => /NOT READ: the journal in .* is not used, because its \.git could not be confirmed as yours/.test(l)), lines.join(' | '));
+  assert.ok(lines.some((l) => l.includes('the journal in ' + outer + ' is not used')), lines.join(' | '));
 });

@@ -91,7 +91,7 @@ test('runPinned: a names-lane child started with the sandboxed env sees the sand
   assert.equal(p.result.status, STATUS.PASS, `the pinned child saw the operator's folders: ${p.result.reason}`);
 });
 
-// The names lane starts its files itself, so it hands each child no GIT_ name, in any case, as wave-run does; a lower-case name and an unrelated one are kept.
+// The names lane starts its files itself, so it hands each child no GIT_ name, in any case, as wave-run does; an unrelated name is kept.
 test('runPinned: a names-lane child is handed no GIT_ name, in any case, and another planted name still reaches it -- RED before the names lane drops them', async () => {
   const planted = { GIT_DIR: path.join(SANDBOX, 'elsewhere', '.git'), GIT_INDEX_FILE: path.join(SANDBOX, 'index'), git_prefix: 'x/', PINNED_PROBE: 'kept' };
   fs.writeFileSync(path.join(SANDBOX, 'pinned-git-names.fixture.mjs'), [
