@@ -17,22 +17,43 @@ function isInside(dir, home) {
   return rel === '' || (rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel));
 }
 
+// True only when the runner owns every path. Node reports no owner on Windows (no getuid), so nothing is owned
+// there. A link is judged by its own owner (lstat), and any failure counts as not owned.
+function ownedByRunner(...paths) {
+  if (paths.length === 0 || typeof process.getuid !== 'function') return false;
+  try {
+    const uid = process.getuid();
+    return paths.every((p) => fs.lstatSync(p).uid === uid);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Walk up from physical(startDir) to the folder that marks a project. INSIDE home the caller's
- * `hasMarker` decides; OUTSIDE home only a `.git` does, so a config file alone never marks a folder above the start. Stops at home and at the volume
- * root. Returns null when nothing matched.
+ * `hasMarker` decides. OUTSIDE home only a `.git` does: in the start folder itself any `.git` counts,
+ * and in a folder above it only when the runner owns both that folder and its `.git` (a `.git` that
+ * belongs to another account does not mark the project). Stops at home and at the volume root. Returns
+ * null when nothing matched.
  * @param {string} startDir
  * @param {string} home
  * @param {(dir: string) => boolean} hasMarker the caller's marker test, used inside home
- * @param {boolean} [markersEverywhere] apply `hasMarker` outside home too (the walk before this
- *   rule; only the notice that names a config no longer read asks for it)
+ * @param {boolean} [markersEverywhere] apply `hasMarker` outside home too, with no owner check (only the
+ *   notice that names a config no longer read asks for it)
  * @returns {string|null}
  */
 function findMarkedRoot(startDir, home, hasMarker, markersEverywhere) {
-  let dir = physical(startDir);
+  const startAbs = physical(startDir);
+  let dir = startAbs;
   const homeAbs = physical(home);
   for (;;) {
-    const marked = markersEverywhere || isInside(dir, homeAbs) ? hasMarker(dir) : fs.existsSync(path.join(dir, '.git'));
+    let marked;
+    if (markersEverywhere || isInside(dir, homeAbs)) {
+      marked = hasMarker(dir);
+    } else {
+      const gitPath = path.join(dir, '.git');
+      marked = fs.existsSync(gitPath) && (dir === startAbs || ownedByRunner(dir, gitPath));
+    }
     if (marked) return dir;
     if (dir === homeAbs) return null;
     const parent = path.dirname(dir);
@@ -41,4 +62,4 @@ function findMarkedRoot(startDir, home, hasMarker, markersEverywhere) {
   }
 }
 
-module.exports = { physical, isInside, findMarkedRoot };
+module.exports = { physical, isInside, findMarkedRoot, ownedByRunner };

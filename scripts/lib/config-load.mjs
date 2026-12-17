@@ -84,11 +84,18 @@ function notReadLine(cwd, home, root, canonicalPath) {
   const nowAt = findWorkspaceRoot(cwd, home);
   const left = wasAt && (!nowAt || physical(wasAt) !== physical(nowAt)) && fs.existsSync(path.join(wasAt, '.claude', 'coalhearth', 'session_handoff.json')) ? wasAt : null;
   if (!moved && !left) return null;
+  // A folder with a .git that the runner does not own is passed over: the notice says so rather than asking for git init.
+  const gitAt = (dir) => fs.existsSync(path.join(dir, '.git'));
   const line = moved
-    ? 'NOT READ: ' + old + ' is outside your home folder, so a config file there no longer marks the project; the project folder is now ' + root
-      + '. If ' + old + ' is your project, run git init in it: its config and journal then count again. Otherwise put the config at ' + canonicalPath + '.'
+    ? (gitAt(old)
+      ? 'NOT READ: ' + old + ' has a .git but could not be confirmed as yours, so no config or journal is read from it; the project folder is now ' + root
+        + '. If ' + old + ' is your project, start the session in it.'
+      : 'NOT READ: ' + old + ' is outside your home folder, so a config file there no longer marks the project; the project folder is now ' + root
+        + '. If ' + old + ' is your project, run git init in it and start the session there: its config and journal then count again. Otherwise put the config at ' + canonicalPath + '.')
       + (left ? ' A journal left in ' + path.join(left, '.claude', 'coalhearth') + ' stays there and is not resumed.' : '')
-    : 'NOT READ: the journal in ' + left + ' is outside your home folder and is no longer used; run git init in ' + left + ' if it is your project.';
+    : (gitAt(left)
+      ? 'NOT READ: the journal in ' + left + ' is not used, because its .git could not be confirmed as yours; if ' + left + ' is your project, start the session in it.'
+      : 'NOT READ: the journal in ' + left + ' is outside your home folder and is no longer used; run git init in ' + left + ' and start the session there if it is your project.');
   return line + (nowAt ? '' : ' Also, no journal is recorded here until this folder has a .git or a .coalhearth.json.');
 }
 

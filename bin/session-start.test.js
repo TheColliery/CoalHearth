@@ -3,12 +3,20 @@
 // + the state effect). Run: node --test bin/session-start.test.js
 'use strict';
 
-const { test } = require('node:test');
+const { test, after } = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const { spawnSync } = require('node:child_process');
+
+// The owner rule of lib/project-root.js reads the owner of each folder and .git above the start folder, and Windows
+// reports none. These cells are about something else: the runner owns every path here, in this process and in each child (a preload ADDED to NODE_OPTIONS).
+const OWNER = require('../scripts/lib/owner-stand-in.cjs');
+OWNER.install(fs, {});
+const OWNER_PRELOAD_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'coalhearth-owner-preload-'));
+process.env.NODE_OPTIONS = OWNER.withOptions(process.env, OWNER.preloadOptions(OWNER_PRELOAD_DIR, {})).NODE_OPTIONS;
+after(() => fs.rmSync(OWNER_PRELOAD_DIR, { recursive: true, force: true }));
 
 delete process.env.CLAUDE_PROJECT_DIR; // the hooks enter it: a runner inside Claude Code would aim them at the real project
 

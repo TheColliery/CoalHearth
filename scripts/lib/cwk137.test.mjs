@@ -14,6 +14,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+// The owner rule of lib/project-root.js reads the owner of each folder and .git above the start folder, and Windows
+// reports none. These cells are about something else: the runner owns every path here, in this process and in each child (a preload ADDED to NODE_OPTIONS).
+const OWNER = createRequire(import.meta.url)('./owner-stand-in.cjs');
+OWNER.install(fs, {});
+const OWNER_PRELOAD_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'coalhearth-owner-preload-'));
+process.env.NODE_OPTIONS = OWNER.withOptions(process.env, OWNER.preloadOptions(OWNER_PRELOAD_DIR, {})).NODE_OPTIONS;
+after(() => fs.rmSync(OWNER_PRELOAD_DIR, { recursive: true, force: true }));
+
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
@@ -528,7 +536,7 @@ function sandboxedEnv(extra) {
 function configure(cwd, args, extraEnv = {}) {
   return spawnSync(process.execPath, [CONFIGURE, ...args], {
     cwd, encoding: 'utf8', timeout: 60000,
-    env: { ...sandboxedEnv(extraEnv), NODE_OPTIONS: '--max-old-space-size=2048' },
+    env: { ...sandboxedEnv(extraEnv), NODE_OPTIONS: ['--max-old-space-size=2048', process.env.NODE_OPTIONS].filter(Boolean).join(' ') },
   });
 }
 const OWN_CFG = (root) => path.join(root, '.claude', 'coal', 'coalhearth.json');

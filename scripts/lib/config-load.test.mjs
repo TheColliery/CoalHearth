@@ -6,7 +6,16 @@ import path from 'node:path';
 import { findProjectRoot, projectConfigPath, loadMergedConfig, physical } from './config-load.mjs';
 import * as twin from './config-load.mjs'; // UMB-133: namespace import so a missing export fails PER TEST, not at link time
 import { createRequire } from 'node:module';
+import { after } from 'node:test';
 import { spawnSync } from 'node:child_process';
+// The owner rule of lib/project-root.js reads the owner of each folder and .git above the start folder, and Windows
+// reports none. These cells are about something else: the runner owns every path here, in this process and in each child (a preload ADDED to NODE_OPTIONS).
+const OWNER = createRequire(import.meta.url)('./owner-stand-in.cjs');
+OWNER.install(fs, {});
+const OWNER_PRELOAD_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'coalhearth-owner-preload-'));
+process.env.NODE_OPTIONS = OWNER.withOptions(process.env, OWNER.preloadOptions(OWNER_PRELOAD_DIR, {})).NODE_OPTIONS;
+after(() => fs.rmSync(OWNER_PRELOAD_DIR, { recursive: true, force: true }));
+
 
 // CWK-120 finding #6 (CodeRabbit, Minor), verified at the live tree: the global config path honours
 // CLAUDE_CONFIG_DIR BEFORE the `home` argument, and nothing here cleared it -- on a machine (or CI image) that sets it,
@@ -1004,3 +1013,22 @@ test('physical() names a path by its native realpath, and falls back to a lexica
   assert.equal(physical(absent), path.resolve(absent));
 });
 
+
+// R1, the ESM twin: a journal above a .git no owner can be read for is named with that .git, and the start folder's config is its own.
+test('the ESM twin: a journal above a .git no owner can be read for is named, with that .git', (t) => {
+  const base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'ch-owner-twin-')));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const home = path.join(base, 'home');
+  const outer = path.join(base, 'outer');
+  const start = path.join(outer, 'start');
+  fs.mkdirSync(home);
+  fs.mkdirSync(start, { recursive: true });
+  fs.mkdirSync(path.join(outer, '.git'));
+  fs.mkdirSync(path.join(outer, '.claude', 'coalhearth'), { recursive: true });
+  fs.writeFileSync(path.join(outer, '.claude', 'coalhearth', 'session_handoff.json'), '{}\n');
+  fs.mkdirSync(path.join(start, '.claude', 'coal'), { recursive: true });
+  fs.writeFileSync(path.join(start, '.claude', 'coal', 'coalhearth.json'), '{"language":"ja"}\n');
+  t.after(OWNER.install(fs, { hasGetuid: false }));
+  const lines = twin.configNotices({ cwd: start, home });
+  assert.ok(lines.some((l) => /NOT READ: the journal in .* is not used, because its \.git could not be confirmed as yours/.test(l)), lines.join(' | '));
+});
