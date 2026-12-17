@@ -150,10 +150,10 @@ test('the ESM twin: a .git another account owns gets the line that says no confi
   assert.ok(lines.some((l) => /has a \.git but could not be confirmed as yours, so no config or journal is read from it; the project folder is now/.test(l)), lines.join(' | '));
 });
 
-// R1: the journal-only line that names a .git. The start folder has its own canonical config (not a legacy marker), so it
+// The journal-only line that names a .git. The start folder has its own canonical config (not a legacy marker), so it
 // is the root; the folder above holds a .git and a journal, and no owner can be read, so the journal's .git is not confirmed.
 for (const bin of SINGLE_BINS) {
-  test(`${bin}: a journal above a .git no owner can be read for is named, with that .git, and no config is read from it`, (t) => {
+  test(`${bin}: a journal above a .git no owner can be read for is named, with that .git`, (t) => {
     const { home, outer, start } = layout(t, { outerGit: true });
     fs.mkdirSync(path.join(outer, '.claude', 'coalhearth'), { recursive: true });
     fs.writeFileSync(path.join(outer, '.claude', 'coalhearth', 'session_handoff.json'), '{}\n');

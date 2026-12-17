@@ -9,7 +9,7 @@ claude plugin marketplace add TheColliery/CoalHearth
 claude plugin install coalhearth@coalhearth
 ```
 
-A folder without a `.git` directory needs a project marker before the journal is written: run `git init`, or create a file `.coalhearth.json` containing `{}` at the project root. The journal is written only in a folder with that marker. The `{}` file is the deprecated root config, so the session start prints a legacy-path notice for it.
+A folder without a `.git` directory needs a project marker before the journal is written: run `git init` in it and start the session there, or create a file `.coalhearth.json` containing `{}` in the folder the session starts in. The journal is written only in a folder with that marker. The `{}` file is the deprecated root config, so the session start prints a legacy-path notice for it.
 
 ## What the hooks run, and when
 
@@ -56,7 +56,7 @@ Nothing is sent, and the hooks make no network call. The update check is not a h
 1. **A session cut off by a limit or a crash.** Start a new session in the same project. The recovery block appears in the session context, with the goal, the checklist, the files you touched and any subagent call that had resolved. Check it against `git status` before you continue.
 2. **Checking what the journal holds.** Run `/coalhearth:stats`. It reads the journal and prints a table of its state and whether this session resumed. It changes no file.
 3. **Checking for a newer version.** Run `/coalhearth:update`. It compares the latest published tag with the installed version and offers `claude plugin update coalhearth@coalhearth`. It applies nothing itself.
-4. **A folder without git.** Create `.coalhearth.json` containing `{}` at the project root, or run `git init`, so the journal is written there.
+4. **A folder without git.** Create `.coalhearth.json` containing `{}` in the folder the session starts in, or run `git init` in that folder, so the journal is written there.
 
 ## Commands
 

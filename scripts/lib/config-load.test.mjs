@@ -1014,7 +1014,7 @@ test('physical() names a path by its native realpath, and falls back to a lexica
 });
 
 
-// R1, the ESM twin: a journal above a .git no owner can be read for is named with that .git, and the start folder's config is its own.
+// The ESM twin: a journal above a .git no owner can be read for is named with that .git, and the start folder's config is its own.
 test('the ESM twin: a journal above a .git no owner can be read for is named, with that .git', (t) => {
   const base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'ch-owner-twin-')));
   t.after(() => fs.rmSync(base, { recursive: true, force: true }));

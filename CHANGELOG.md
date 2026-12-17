@@ -2,6 +2,19 @@
 
 All notable changes to CoalHearth are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow SemVer (the canonical version lives in `.claude-plugin/plugin.json`).
 
+## [2.9.3] - 2026-12-17
+
+A .git above the session folder counts only when it is yours
+
+The plugin dist changes in `lib/load-config.js` and `lib/project-root.js`, and in the plugin's manifests and README (`.claude-plugin/plugin.json`, `plugin.json`, `README.md`). There is no `### Added` entry, so this is a PATCH release.
+
+### Security
+- Outside your home folder, a folder above the one the session started in no longer decides the project folder, its settings or its journal unless it can be confirmed as yours. Affected: from 0.1.0-beta.1 through 2.9.2; fixed in 2.9.3.
+  - A `.git` above the start folder counts only when you own both the folder and the `.git`. On Windows no owner can be read, so none counts there: a session started below a repository's top folder no longer uses that repository's config and journal, and records no journal unless the start folder has a `.git` or a `.coalhearth.json` of its own.
+  - To use them, start the session in the repository's top folder, the one with the `.git`. On macOS and Linux a repository you own still counts from its subfolders.
+  - For a folder with no `.git` yet, run `git init` in it and start the session there. On Windows `git init` alone is not enough.
+  - On Claude Code the session start names the folder on a `NOT READ:` line, except when the start folder has a config of its own and the folder above holds no journal. Inside your home folder nothing changes.
+
 ## [2.9.2] - 2026-12-17
 
 Outside your home folder only .git marks the project root
