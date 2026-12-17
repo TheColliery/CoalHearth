@@ -9,6 +9,10 @@ import path from 'node:path';
 import os from 'node:os';
 import { createRequire } from 'node:module';
 import { parseJsonc } from './jsonc.mjs';
+import projectRoot from '../../lib/project-root.js';
+
+const { physical, isInside, findMarkedRoot } = projectRoot;
+export { physical };
 
 // CWK-137 (R14): the ONE implementation of the bounded read is the shipped CJS lib/repo-fs.js -- required, never copied.
 const { readRepoText, MAX_CONFIG_BYTES } = createRequire(import.meta.url)('../../lib/repo-fs.js');
@@ -19,18 +23,6 @@ export function claudeBaseDir(home = os.homedir()) {
 }
 export function globalConfigPath(home = os.homedir()) {
   return path.join(claudeBaseDir(home), '.coalhearth.json');
-}
-
-// realpath a dir to its PHYSICAL path, falling back to a lexical resolve if realpath
-// throws (an absent dir has no realpath). On macOS os.tmpdir()/HOME is a symlink:
-// process.cwd() returns the realpath (/private/var/...) while os.homedir() returns the
-// raw symlink (/var/...), so a lexical `dir === homeAbs` NEVER matches and the walk
-// escapes above home. Same realpath discipline as sweepOrphans/_pruneOldLogs
-// (beta.3/beta.4); same fix as CoalFace v0.1.0-beta.2.
-// The NATIVE realpath, which expands an 8.3 short name; plain realpathSync keeps one. The lexical fallback
-// stays: node/runtime.md section 4's EXCEPTION (this compare only bounds where a read-only walk stops; both sides take it).
-export function physical(p) {
-  try { return fs.realpathSync.native(p); } catch { return path.resolve(p); }
 }
 
 // Root markers a project can be anchored by. `.git` + the legacy `.coalhearth.json`
@@ -70,19 +62,22 @@ function isMarker(dir, marker) {
   const p = path.join(dir, marker);
   return marker === '.git' ? fs.existsSync(p) : isFile(p);
 }
-// Walk up from startDir looking for a root marker (see ROOT_MARKERS); NEVER walk above
-// `home` — stop there and fall back to startDir. Compare PHYSICAL paths on both sides;
-// the walk stays lexical after that (dirname of a physical path).
+const hasRootMarker = (dir) => ROOT_MARKERS.some((m) => isMarker(dir, m));
+// The same walk the hooks use (lib/project-root.js), so the CLI writes where they read.
 export function findProjectRoot(startDir = process.cwd(), home = os.homedir()) {
-  let dir = physical(startDir);
-  const homeAbs = physical(home);
-  while (true) {
-    if (ROOT_MARKERS.some((m) => isMarker(dir, m))) return dir;
-    if (dir === homeAbs) return startDir;
-    const parent = path.dirname(dir);
-    if (parent === dir) return startDir; // filesystem root reached
-    dir = parent;
-  }
+  return findMarkedRoot(startDir, home, hasRootMarker) || startDir;
+}
+
+// Mirrors lib/load-config.js 1:1 (see its comment).
+function notReadLine(cwd, home, root, canonicalPath) {
+  const dir = physical(cwd);
+  if (isInside(dir, physical(home))) return null;
+  const old = findMarkedRoot(cwd, home, hasRootMarker, true);
+  if (!old || physical(old) === physical(root)) return null;
+  const left = path.join(old, '.claude', 'coalhearth');
+  return 'NOT READ: ' + old + ' is outside your home folder, so a config file there no longer marks the project; the project folder is now ' + root
+    + '. If ' + old + ' is your project, run git init in it, or put the config at ' + canonicalPath + '.'
+    + (fs.existsSync(path.join(left, 'session_handoff.json')) ? ' A journal left in ' + left + ' stays there and is not resumed.' : '');
 }
 
 // Namespace campaign (#69+#39, owner-designated 2026-08-08). Per-project config lives
@@ -164,6 +159,8 @@ export function configNotices(opts) {
     const { candidates, found } = resolveProjectConfig(cwd, home, ownDir);
     const canonical = path.relative(root, candidates[0]).split(path.sep).join('/');
     const lines = [];
+    const notRead = notReadLine(cwd, home, root, candidates[0]);
+    if (notRead) lines.push(notRead);
     // CWK-135 (a): the line names the path of the TIER that failed. The PROJECT tier keeps the verbatim
     // flock string (`canonical` = the own-dir canonical location); the GLOBAL tier names the global file's
     // OWN path (globalConfigPath -- CLAUDE_CONFIG_DIR-aware), because a global config has no project

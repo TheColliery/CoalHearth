@@ -71,7 +71,7 @@ function main() {
   let payload = {};
   try { payload = JSON.parse(raw); } catch { /* garbage stdin -> {} */ }
 
-  // CLAUDE_PROJECT_DIR is the project (T-56h1-2); the payload cwd is the fallback when it is absent or unusable.
+  // CLAUDE_PROJECT_DIR is the project; the payload cwd is the fallback when it is absent or unusable.
   const projectDir = process.env.CLAUDE_PROJECT_DIR;
   let moved = false;
   if (projectDir) { try { process.chdir(projectDir); moved = true; } catch { /* fall through to the payload cwd */ } }

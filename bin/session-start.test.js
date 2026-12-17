@@ -10,6 +10,8 @@ const path = require('node:path');
 const os = require('node:os');
 const { spawnSync } = require('node:child_process');
 
+delete process.env.CLAUDE_PROJECT_DIR; // the hooks enter it: a runner inside Claude Code would aim them at the real project
+
 const HOOK = path.join(__dirname, 'session-start.js');
 const PTU = path.join(__dirname, 'post-tool-use.js'); // the other half of the two-session flow (ROOT 2/H3)
 

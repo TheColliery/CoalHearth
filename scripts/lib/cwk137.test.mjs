@@ -25,6 +25,8 @@ const { HandoffJournal, atomicWriteJournal } = require('../../lib/handoff-journa
 const { ResumeEngine } = require('../../lib/resume-engine.js');
 const { buildStateSnapshot } = require('../../lib/state-snapshot.js');
 
+delete process.env.CLAUDE_PROJECT_DIR; // the hooks enter it: a runner inside Claude Code would aim them at the real project
+
 // The bounds, restated here on purpose (repo-fs.test.js asserts the shipped constants equal these).
 const MAX_CONFIG_BYTES = 1024 * 1024;
 const MAX_DOC_BYTES = 4 * 1024 * 1024;

@@ -270,8 +270,9 @@ test('namespace campaign: legacy root dotfile is read when no agent-dir candidat
 // Root-marker widening (item 1): a project configured ONLY through the new shape (no
 // .git, no legacy dotfile) must still anchor correctly, not fall through to startDir.
 test('namespace campaign: findProjectRoot anchors on a NEW-shape marker alone (no .git, no legacy dotfile)', (t) => {
-  const root = mkSandboxHome();
   const home = mkSandboxHome();
+  // Inside home: outside it only a .git marks a project.
+  const root = fs.mkdtempSync(path.join(home, 'p-'));
   t.after(() => {
     fs.rmSync(root, { recursive: true, force: true });
     fs.rmSync(home, { recursive: true, force: true });
@@ -291,8 +292,9 @@ test('namespace campaign: findProjectRoot anchors on a NEW-shape marker alone (n
 // wider. A nested project (root/sub, itself a root via a new-shape marker) must still
 // win over the outer root (an old-shape .git) when walking from inside sub.
 test('namespace campaign: root-marker widening never widens the walk -- the NEARER root still wins', (t) => {
-  const outer = mkSandboxHome();
   const home = mkSandboxHome();
+  // Inside home: outside it only a .git marks a project.
+  const outer = fs.mkdtempSync(path.join(home, 'p-'));
   t.after(() => {
     fs.rmSync(outer, { recursive: true, force: true });
     fs.rmSync(home, { recursive: true, force: true });

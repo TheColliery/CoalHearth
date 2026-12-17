@@ -67,6 +67,7 @@ const TESTS = [
   'lib/handoff-journal.test.js',
   'lib/state-snapshot.test.js',
   'lib/load-config.test.js',
+  'lib/project-root.test.js',
   'lib/contained-dir.test.js',
   'lib/temp-name.test.js',
   'lib/repo-fs.test.js',

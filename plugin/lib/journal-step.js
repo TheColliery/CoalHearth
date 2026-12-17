@@ -58,7 +58,7 @@ function firstString(obj, keys) {
 // UNRECOGNIZED or ABSENT status reads 'unknown', never silently 'completed': assuming
 // success from silence would be the same misplaced trust in the other direction.
 // A status is a WHOLE word, lower-cased and trimmed, from one of two sets; anything else ("incomplete",
-// "not done", "completed with errors") is unknown, never a verdict read from a substring (T-56h1-6).
+// "not done", "completed with errors") is unknown, never a verdict read from a substring.
 const COMPLETED_WORDS = new Set(['completed', 'complete', 'success', 'successful', 'succeeded', 'ok', 'done']);
 const FAILED_WORDS = new Set(['failed', 'fail', 'failure', 'error', 'terminated']);
 function deriveStatus(resp) {
@@ -76,7 +76,7 @@ function deriveStatus(resp) {
 const OUTCOME_CAP = 300;
 function deriveOutcome(resp) {
   const str = (v) => (typeof v === 'string' && v ? v : undefined);
-  // A reply carried as content blocks: the text of each {type:'text'} block, joined (T-56h1-6).
+  // A reply carried as content blocks: the text of each {type:'text'} block, joined.
   const blocks = Array.isArray(resp.content)
     ? resp.content.filter((b) => b && b.type === 'text' && typeof b.text === 'string').map((b) => b.text).join('\n')
     : undefined;
@@ -94,7 +94,7 @@ function deriveOutcome(resp) {
 function extractSpawn(payload) {
   if (!payload || !SPAWN_TOOL_NAMES.has(payload.tool_name)) return null;
   const inp = (payload.tool_input && typeof payload.tool_input === 'object') ? payload.tool_input : {};
-  // A bare string reply is the outcome (T-56h1-6); any other non-object reply reads as no reply.
+  // A bare string reply is the outcome; any other non-object reply reads as no reply.
   const tr = payload.tool_response;
   const resp = typeof tr === 'string' ? { content: tr } : ((tr && typeof tr === 'object') ? tr : {});
   const str = (v) => (typeof v === 'string' && v ? v : undefined);
@@ -134,7 +134,7 @@ function parseToolPayload(payload) {
  * The folder the snapshot reads task.md, AGENTS.md and the touched-file relativization from:
  * the project root (findWorkspaceRoot) when there is one, so a step taken from a subfolder reads the
  * project's files. The raw cwd is kept when its physical path already IS that root, so a project
- * opened through a link still stores relative entries. No root -> the cwd, as before (T-56h1-2).
+ * opened through a link still stores relative entries. No root -> the cwd, as before.
  */
 function snapshotBase(cwd) {
   let root = null;

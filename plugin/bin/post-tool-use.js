@@ -18,7 +18,7 @@ try {
   const { parseToolPayload, recordStep, firstString } = require('../lib/journal-step.js');
 
   // Claude Code names the project in CLAUDE_PROJECT_DIR for every hook. The agent's `cd` moves process.cwd()
-  // but not that folder, so the step is read from and recorded in the project (T-56h1-2).
+  // but not that folder, so the step is read from and recorded in the project.
   const projectDir = process.env.CLAUDE_PROJECT_DIR;
   if (projectDir) { try { process.chdir(projectDir); } catch { /* keep the spawn cwd */ } }
   const cfg = loadConfig();

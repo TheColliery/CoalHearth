@@ -11,6 +11,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
+delete process.env.CLAUDE_PROJECT_DIR; // the hooks enter it: a runner inside Claude Code would aim them at the real project
+
 const HOOK = path.join(__dirname, 'user-prompt-submit.js');
 
 function mk() {
@@ -183,7 +185,7 @@ test('corrupt journal -> exit 0 silent (quarantine path shared with ResumeEngine
   }
 });
 
-// T-56h1-2 (entry): the hook reads the project named by CLAUDE_PROJECT_DIR, not the folder the
+// Entry: the hook reads the project named by CLAUDE_PROJECT_DIR, not the folder the
 // agent's `cd` left it in. The journal sits at the project root; from a subfolder the nudge must
 // still come from it. Both bin/ and plugin/bin/ are run.
 const PLUGIN_UPS_HOOK = path.join(__dirname, '..', 'plugin', 'bin', 'user-prompt-submit.js');

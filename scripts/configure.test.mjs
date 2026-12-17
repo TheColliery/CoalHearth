@@ -470,7 +470,9 @@ test('R19: a tracked legacy config in a SUBDIRECTORY of a bigger repository (the
   const legacy = path.join(proj, '.coalhearth.json'); // also the root marker that anchors the project here
   fs.writeFileSync(legacy, JSON.stringify({ language: 'auto' }));
   assert.equal(git(repo, ['add', '--', 'proj/.coalhearth.json']).status, 0, 'fixture: tracked by the enclosing repository');
-  const r = run(proj, ['--language', 'zh']);
+  // Home holds the repository: outside home the config under proj would not mark a project.
+  const home = path.dirname(repo);
+  const r = run(proj, ['--language', 'zh'], { HOME: home, USERPROFILE: home });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.equal(fs.existsSync(legacy), false, 'moved: the enclosing repository tracks it, and the file is moved aside all the same');
   assert.equal(fs.readFileSync(legacy + '.bak', 'utf8'), JSON.stringify({ language: 'auto' }), 'its bytes are in the .bak');
@@ -534,7 +536,9 @@ test('R19 FIXBACK: the .git entry is looked for ABOVE the project too (a refused
   fs.writeFileSync(legacy, JSON.stringify({ language: 'auto' }));
   assert.equal(git(repo, ['add', '--', 'proj/.coalhearth.json']).status, 0, 'fixture: tracked by the enclosing repository');
   fs.writeFileSync(path.join(repo, '.git', 'HEAD'), 'garbage\n');
-  const r = run(proj, ['--language', 'zh']);
+  // Home holds the repository: outside home the config under proj would not mark a project.
+  const home = path.dirname(repo);
+  const r = run(proj, ['--language', 'zh'], { HOME: home, USERPROFILE: home });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.equal(fs.existsSync(legacy), false, 'moved: the .git entry sits in the parent, and git refuses it');
   assert.equal(fs.readFileSync(legacy + '.bak', 'utf8'), JSON.stringify({ language: 'auto' }), 'its bytes are in the .bak');

@@ -11,6 +11,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
+delete process.env.CLAUDE_PROJECT_DIR; // the hooks enter it: a runner inside Claude Code would aim them at the real project
+
 const HOOK = path.join(__dirname, 'post-tool-use.js');
 
 function mk() {
@@ -611,7 +613,7 @@ test('08a FIXBACK 1: a project journal of 5 does not drop the GLOBAL journal.out
   }
 });
 
-// T-56h1-2: Claude Code sets CLAUDE_PROJECT_DIR for every hook, and the project it names
+// Claude Code sets CLAUDE_PROJECT_DIR for every hook, and the project it names
 // does not move when the agent runs `cd`. The hook reads the project from it, so the
 // step is recorded in the project's own journal from the project's own files.
 const PLUGIN_HOOK = path.join(__dirname, '..', 'plugin', 'bin', 'post-tool-use.js');
@@ -675,7 +677,7 @@ for (const [label, hook] of [['bin', HOOK], ['plugin/bin', PLUGIN_HOOK]]) {
   });
 }
 
-// T-56h1-6: what a finished subagent said. Status is a whole word from two sets, so a word that
+// What a finished subagent said. Status is a whole word from two sets, so a word that
 // merely contains "complet" or "fail" is not a verdict; the reply text and an output file count.
 test('a status is a whole word from the completed or failed set; anything else reads unknown', () => {
   const cwd = mkProject();
@@ -752,3 +754,28 @@ test('a string tool_response is the outcome, and an outputFile is the residue pa
     fs.rmSync(home, { recursive: true, force: true });
   }
 });
+
+// No CLAUDE_PROJECT_DIR: a step taken in a subfolder still reads the project's own files.
+for (const [label, hook] of [['bin', HOOK], ['plugin/bin', PLUGIN_HOOK]]) {
+  test(`${label}: started in a subfolder without CLAUDE_PROJECT_DIR, the root's goal, checklist and constraints are kept and the file is stored relative to the root`, () => {
+    const root = mkProject();
+    const home = mk();
+    const sub = path.join(root, 'src');
+    fs.mkdirSync(sub);
+    try {
+      fs.writeFileSync(path.join(root, 'task.md'), '# Ship the widget\n\n- [x] design\n- [ ] implement\n');
+      fs.writeFileSync(path.join(root, 'AGENTS.md'), '# Rules\n\n## Constraints\n\n- no network\n');
+      const payload = JSON.stringify({ session_id: 's-nodir', tool_name: 'Write', tool_input: { file_path: path.join(sub, 'a.js') } });
+      const r = runWithProjectDir(hook, sub, home, undefined, payload);
+      assert.strictEqual(r.status, 0);
+      const data = JSON.parse(fs.readFileSync(path.join(root, '.claude', 'coalhearth', 'session_handoff.json'), 'utf8'));
+      assert.strictEqual(data.activePlan.goal, 'Ship the widget');
+      assert.strictEqual(data.checklist.length, 2);
+      assert.strictEqual(data.activePlan.constraints.length, 1);
+      assert.ok(data.modifiedFiles.includes(path.join('src', 'a.js')), 'the touched file is stored relative to the project root');
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  });
+}

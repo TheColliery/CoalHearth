@@ -18,6 +18,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
+delete process.env.CLAUDE_PROJECT_DIR; // the hooks enter it: a runner inside Claude Code would aim them at the real project
+
 const PRE = path.join(__dirname, 'ag-pre-invocation.js');
 const PTU = path.join(__dirname, 'ag-post-tool-use.js');
 const JOURNAL_REL = path.join('.claude', 'coalhearth', 'session_handoff.json');
