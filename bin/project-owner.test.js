@@ -64,7 +64,12 @@ function postToolUse(bin, cwd, env, file) {
 // the language line to prints nothing, so the config is read through the loader here.
 function loadedLanguage(cwd, home) {
   const lc = require(path.join(REPO, 'lib', 'load-config.js'));
-  return lc.loadConfig({ cwd, home }).language;
+  const restore = owner.install(fs, { hasGetuid: false });
+  try {
+    return lc.loadConfig({ cwd, home }).language;
+  } finally {
+    restore();
+  }
 }
 
 for (const bin of SINGLE_BINS) {
@@ -112,11 +117,12 @@ for (const bin of SINGLE_BINS) {
   });
 }
 
-test('Windows only, no preload: a .git above the start folder is not counted, so the notice appears', { skip: process.platform !== 'win32' }, (t) => {
+test('Windows only, no preload: a .git above the start folder is not counted, so the notice appears', { skip: typeof process.getuid === 'function' ? 'this platform reports a file owner' : false }, (t) => {
   const { home, outer, start } = layout(t, { outerGit: true });
   const r = sessionStart('bin', start, childEnv(home));
   assert.strictEqual(r.status, 0);
   assert.match(r.stdout, /has a \.git but could not be confirmed as yours/);
+  assert.ok(r.stdout.includes(outer + ' has a .git'), 'the notice names the folder whose .git was not confirmed');
 });
 
 test('scripts/configure.mjs below the other account\'s .git writes in the start folder, not above', (t) => {
