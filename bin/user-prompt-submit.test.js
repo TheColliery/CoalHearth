@@ -182,3 +182,29 @@ test('corrupt journal -> exit 0 silent (quarantine path shared with ResumeEngine
     fs.rmSync(home, { recursive: true, force: true });
   }
 });
+
+// T-56h1-2 (entry): the hook reads the project named by CLAUDE_PROJECT_DIR, not the folder the
+// agent's `cd` left it in. The journal sits at the project root; from a subfolder the nudge must
+// still come from it. Both bin/ and plugin/bin/ are run.
+const PLUGIN_UPS_HOOK = path.join(__dirname, '..', 'plugin', 'bin', 'user-prompt-submit.js');
+for (const [label, hook] of [['bin', HOOK], ['plugin/bin', PLUGIN_UPS_HOOK]]) {
+  test(`${label}: started in another project with CLAUDE_PROJECT_DIR naming the project, the project's unsurfaced spawn still nudges`, () => {
+    const root = mkProject();
+    const home = mk();
+    const elsewhere = mkProject();
+    try {
+      seedJournal(root, [
+        { description: 'lint the tree', subagentType: 'x', status: 'completed', outcome: 'clean', spawnedAt: 't1' },
+      ]);
+      const env = { ...process.env, USERPROFILE: home, HOME: home, TEMP: home, TMP: home, TMPDIR: home, CLAUDE_CONFIG_DIR: '' };
+      env.CLAUDE_PROJECT_DIR = root;
+      const r = spawnSync(process.execPath, [hook], { cwd: elsewhere, env, input: JSON.stringify({ session_id: 's1' }), encoding: 'utf8', timeout: 20000 });
+      assert.strictEqual(r.status, 0);
+      assert.match(r.stdout, /lint the tree/, 'the nudge names the spawn from the project journal');
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+      fs.rmSync(elsewhere, { recursive: true, force: true });
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  });
+}

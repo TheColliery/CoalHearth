@@ -80,6 +80,9 @@ function languageDirective(config) {
 }
 
 function main() {
+  // CLAUDE_PROJECT_DIR names the project for every hook; the session cwd may sit elsewhere (T-56h1-2).
+  const projectDir = process.env.CLAUDE_PROJECT_DIR;
+  if (projectDir) { try { process.chdir(projectDir); } catch { /* keep the spawn cwd */ } }
   const config = loadConfig();
   const recovery = config.recovery || {};
 

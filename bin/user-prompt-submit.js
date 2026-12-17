@@ -71,8 +71,12 @@ function main() {
   let payload = {};
   try { payload = JSON.parse(raw); } catch { /* garbage stdin -> {} */ }
 
+  // CLAUDE_PROJECT_DIR is the project (T-56h1-2); the payload cwd is the fallback when it is absent or unusable.
+  const projectDir = process.env.CLAUDE_PROJECT_DIR;
+  let moved = false;
+  if (projectDir) { try { process.chdir(projectDir); moved = true; } catch { /* fall through to the payload cwd */ } }
   const wsCwd = firstString(payload, ['cwd', 'Cwd']);
-  if (wsCwd) { try { process.chdir(wsCwd); } catch { /* keep spawn cwd */ } }
+  if (!moved && wsCwd) { try { process.chdir(wsCwd); } catch { /* keep spawn cwd */ } }
 
   const config = loadConfig();
   // Cheap first read (no lock): the common case is nothing to surface, and this must

@@ -610,3 +610,67 @@ test('08a FIXBACK 1: a project journal of 5 does not drop the GLOBAL journal.out
     fs.rmSync(home, { recursive: true, force: true });
   }
 });
+
+// T-56h1-2: Claude Code sets CLAUDE_PROJECT_DIR for every hook, and the project it names
+// does not move when the agent runs `cd`. The hook reads the project from it, so the
+// step is recorded in the project's own journal from the project's own files.
+const PLUGIN_HOOK = path.join(__dirname, '..', 'plugin', 'bin', 'post-tool-use.js');
+
+function runWithProjectDir(hook, cwd, home, projectDir, stdin) {
+  const env = { ...process.env, USERPROFILE: home, HOME: home, TEMP: home, TMP: home, TMPDIR: home, CLAUDE_CONFIG_DIR: '' };
+  delete env.CLAUDE_PROJECT_DIR;
+  if (projectDir !== undefined) env.CLAUDE_PROJECT_DIR = projectDir;
+  return spawnSync(process.execPath, [hook], { cwd, env, input: stdin || '', encoding: 'utf8', timeout: 20000 });
+}
+
+for (const [label, hook] of [['bin', HOOK], ['plugin/bin', PLUGIN_HOOK]]) {
+  test(`${label}: started in a subfolder with CLAUDE_PROJECT_DIR naming the root, the root's goal is kept and the file is stored relative to the root`, () => {
+    const root = mkProject();
+    const home = mk();
+    const sub = path.join(root, 'src');
+    fs.mkdirSync(sub);
+    try {
+      fs.writeFileSync(path.join(root, 'task.md'), '# Ship the widget\n\n- [ ] implement\n');
+      const payload = JSON.stringify({ session_id: 's-sub', tool_name: 'Write', tool_input: { file_path: path.join(root, 'src', 'a.js') } });
+      const r = runWithProjectDir(hook, sub, home, root, payload);
+      assert.strictEqual(r.status, 0);
+      const data = JSON.parse(fs.readFileSync(path.join(root, '.claude', 'coalhearth', 'session_handoff.json'), 'utf8'));
+      assert.strictEqual(data.activePlan.goal, 'Ship the widget');
+      assert.ok(data.modifiedFiles.includes(path.join('src', 'a.js')), 'the touched file is stored relative to the project root');
+      assert.ok(!fs.existsSync(path.join(sub, '.claude')), 'the subfolder gets no journal');
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test(`${label}: started in another project with CLAUDE_PROJECT_DIR naming the first, only the first project's journal gets the step`, () => {
+    const first = mkProject();
+    const other = mkProject();
+    const home = mk();
+    try {
+      const payload = JSON.stringify({ session_id: 's-other', tool_name: 'Write', tool_input: { file_path: path.join(first, 'a.js') } });
+      const r = runWithProjectDir(hook, other, home, first, payload);
+      assert.strictEqual(r.status, 0);
+      assert.ok(fs.existsSync(path.join(first, '.claude', 'coalhearth', 'session_handoff.json')), 'the named project gets the step');
+      assert.ok(!fs.existsSync(path.join(other, '.claude', 'coalhearth')), 'the folder the hook started in gets nothing');
+    } finally {
+      fs.rmSync(first, { recursive: true, force: true });
+      fs.rmSync(other, { recursive: true, force: true });
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test(`${label}: CLAUDE_PROJECT_DIR naming a missing folder falls back to the start folder, exit 0`, () => {
+    const cwd = mkProject();
+    const home = mk();
+    try {
+      const r = runWithProjectDir(hook, cwd, home, path.join(cwd, 'no-such-folder'), '');
+      assert.strictEqual(r.status, 0);
+      assert.ok(fs.existsSync(path.join(cwd, '.claude', 'coalhearth', 'session_handoff.json')), 'the start folder keeps today\'s behaviour');
+    } finally {
+      fs.rmSync(cwd, { recursive: true, force: true });
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  });
+}
