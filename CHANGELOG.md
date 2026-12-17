@@ -2,6 +2,21 @@
 
 All notable changes to CoalHearth are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow SemVer (the canonical version lives in `.claude-plugin/plugin.json`).
 
+## [2.9.2] - 2026-12-17
+
+Outside your home folder only .git marks the project root
+
+The plugin dist changes in `bin/post-tool-use.js`, `bin/session-start.js`, `bin/user-prompt-submit.js`, `lib/contained-dir.js`, `lib/journal-step.js`, `lib/load-config.js`, and the new `lib/project-root.js`. There is no `### Added` entry, so this is a PATCH release.
+
+### Changed
+- A config file in a folder above the project is no longer read when that folder is outside your home folder. Outside home the project root is the nearest folder with `.git`; with no `.git`, only the folder the session started in is used. A journal kept at such a folder stays there and is not resumed. To keep the config, put it at `.claude/coal/coalhearth.json` in the project folder, or run `git init` in the folder that should be the project. On Claude Code the session start prints a `NOT READ:` line naming the folder. Inside your home folder nothing changes.
+- The project folder no longer follows the agent when it changes directory. On Claude Code it stays the folder the session started in.
+
+### Fixed
+- The goal, checklist and constraints of the journal are kept after the agent changes directory. The hooks read the project Claude Code names, and the snapshot reads from the project root.
+- A subagent's outcome is taken from its reply: a string reply, or the text of its content blocks. Its output file is recorded too.
+- A subagent's status is read as a whole word. `incomplete` no longer reads as `completed`, and a status that is neither a completed nor a failed word is recorded as unknown.
+
 ## [2.9.1] - 2026-12-02
 
 Temp files are removed only by the call that made them
