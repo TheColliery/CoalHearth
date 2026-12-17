@@ -57,14 +57,14 @@ function firstString(obj, keys) {
 // incident's own second subagent said `status: failed` and had actually completed. So an
 // UNRECOGNIZED or ABSENT status reads 'unknown', never silently 'completed': assuming
 // success from silence would be the same misplaced trust in the other direction.
-const STATUS_VOCAB = [
-  [/fail|error|terminat/i, 'failed'],
-  [/complet|success|\bok\b|done/i, 'completed'],
-];
+// A status is a WHOLE word, lower-cased and trimmed, from one of two sets; anything else ("incomplete",
+// "not done", "completed with errors") is unknown, never a verdict read from a substring (T-56h1-6).
+const COMPLETED_WORDS = new Set(['completed', 'complete', 'success', 'successful', 'succeeded', 'ok', 'done']);
+const FAILED_WORDS = new Set(['failed', 'fail', 'failure', 'error', 'terminated']);
 function deriveStatus(resp) {
-  const s = typeof resp.status === 'string' ? resp.status : '';
-  if (!s) return 'unknown';
-  for (const [re, label] of STATUS_VOCAB) if (re.test(s)) return label;
+  const s = typeof resp.status === 'string' ? resp.status.trim().toLowerCase() : '';
+  if (COMPLETED_WORDS.has(s)) return 'completed';
+  if (FAILED_WORDS.has(s)) return 'failed';
   return 'unknown';
 }
 
@@ -76,7 +76,11 @@ function deriveStatus(resp) {
 const OUTCOME_CAP = 300;
 function deriveOutcome(resp) {
   const str = (v) => (typeof v === 'string' && v ? v : undefined);
-  const raw = str(resp.error) || str(resp.summary) || str(resp.message) || str(resp.result) || str(resp.output) || str(resp.text);
+  // A reply carried as content blocks: the text of each {type:'text'} block, joined (T-56h1-6).
+  const blocks = Array.isArray(resp.content)
+    ? resp.content.filter((b) => b && b.type === 'text' && typeof b.text === 'string').map((b) => b.text).join('\n')
+    : undefined;
+  const raw = str(resp.error) || str(resp.summary) || str(resp.message) || str(resp.result) || str(resp.output) || str(resp.text) || str(resp.content) || str(blocks);
   if (!raw) return undefined;
   return raw.length > OUTCOME_CAP ? `${raw.slice(0, OUTCOME_CAP)}…` : raw;
 }
@@ -90,7 +94,9 @@ function deriveOutcome(resp) {
 function extractSpawn(payload) {
   if (!payload || !SPAWN_TOOL_NAMES.has(payload.tool_name)) return null;
   const inp = (payload.tool_input && typeof payload.tool_input === 'object') ? payload.tool_input : {};
-  const resp = (payload.tool_response && typeof payload.tool_response === 'object') ? payload.tool_response : {};
+  // A bare string reply is the outcome (T-56h1-6); any other non-object reply reads as no reply.
+  const tr = payload.tool_response;
+  const resp = typeof tr === 'string' ? { content: tr } : ((tr && typeof tr === 'object') ? tr : {});
   const str = (v) => (typeof v === 'string' && v ? v : undefined);
   return {
     // Agent/Task carry `description`; Workflow carries `name`/`scriptPath` instead —
@@ -100,7 +106,7 @@ function extractSpawn(payload) {
     // Probe a few plausible residue-path keys; undocumented + version-dependent, so
     // best-effort. Absent -> undefined (the recovery block just omits it). For a
     // Workflow the real recovery point is the run's own journal.jsonl/transcript dir.
-    outputPath: str(resp.output_file) || str(resp.outputPath) || str(resp.output_path) || str(resp.transcriptDir) || str(resp.scriptPath),
+    outputPath: str(resp.output_file) || str(resp.outputPath) || str(resp.outputFile) || str(resp.output_path) || str(resp.transcriptDir) || str(resp.scriptPath),
     // This hook fires exactly once per spawn call, AT RESOLUTION (Claude Code's
     // PostToolUse contract) -- so `spawnedAt` names WHEN THIS HOOK OBSERVED THE CALL,
     // which for a spawn tool is resolution time, not dispatch time. Kept as-is (many

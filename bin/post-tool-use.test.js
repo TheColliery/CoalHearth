@@ -674,3 +674,81 @@ for (const [label, hook] of [['bin', HOOK], ['plugin/bin', PLUGIN_HOOK]]) {
     }
   });
 }
+
+// T-56h1-6: what a finished subagent said. Status is a whole word from two sets, so a word that
+// merely contains "complet" or "fail" is not a verdict; the reply text and an output file count.
+test('a status is a whole word from the completed or failed set; anything else reads unknown', () => {
+  const cwd = mkProject();
+  const home = mk();
+  const journalPath = path.join(cwd, '.claude', 'coalhearth', 'session_handoff.json');
+  const read = () => JSON.parse(fs.readFileSync(journalPath, 'utf8'));
+  const cases = [
+    ['incomplete', 'unknown'], ['not done', 'unknown'], ['not_completed', 'unknown'],
+    ['completed with no errors', 'unknown'], ['not failed', 'unknown'], ['completed_with_errors', 'unknown'],
+    ['Completed', 'completed'], ['  done  ', 'completed'], ['failure', 'failed'],
+  ];
+  try {
+    for (const [status, want] of cases) {
+      const r = run(cwd, home, JSON.stringify({
+        session_id: 'S-status', tool_name: 'Agent',
+        tool_input: { description: `case ${status}`, subagent_type: 'qa' },
+        tool_response: { status },
+      }));
+      assert.strictEqual(r.status, 0);
+      const a = read().inFlightAgents.find((x) => x.description === `case ${status}`);
+      assert.strictEqual(a.status, want, `status ${JSON.stringify(status)} must read ${want}`);
+    }
+  } finally {
+    fs.rmSync(cwd, { recursive: true, force: true });
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('a subagent that answers only in its content blocks: the reply text is the outcome, the status stays unknown', () => {
+  const cwd = mkProject();
+  const home = mk();
+  const journalPath = path.join(cwd, '.claude', 'coalhearth', 'session_handoff.json');
+  try {
+    const r = run(cwd, home, JSON.stringify({
+      session_id: 'S-content', tool_name: 'Agent',
+      tool_input: { description: 'content answer', subagent_type: 'qa' },
+      tool_response: { content: [{ type: 'text', text: 'checked 7 of 7 files' }, { type: 'text', text: 'no findings' }] },
+    }));
+    assert.strictEqual(r.status, 0);
+    const a = JSON.parse(fs.readFileSync(journalPath, 'utf8')).inFlightAgents.find((x) => x.description === 'content answer');
+    assert.strictEqual(a.status, 'unknown');
+    assert.match(a.outcome, /checked 7 of 7 files/);
+    assert.match(a.outcome, /no findings/);
+  } finally {
+    fs.rmSync(cwd, { recursive: true, force: true });
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('a string tool_response is the outcome, and an outputFile is the residue path', () => {
+  const cwd = mkProject();
+  const home = mk();
+  const journalPath = path.join(cwd, '.claude', 'coalhearth', 'session_handoff.json');
+  try {
+    const r = run(cwd, home, JSON.stringify({
+      session_id: 'S-string', tool_name: 'Agent',
+      tool_input: { description: 'string answer', subagent_type: 'qa' },
+      tool_response: 'wrote the report',
+    }));
+    assert.strictEqual(r.status, 0);
+    const a = JSON.parse(fs.readFileSync(journalPath, 'utf8')).inFlightAgents.find((x) => x.description === 'string answer');
+    assert.strictEqual(a.status, 'unknown');
+    assert.strictEqual(a.outcome, 'wrote the report');
+    const r2 = run(cwd, home, JSON.stringify({
+      session_id: 'S-string', tool_name: 'Agent',
+      tool_input: { description: 'file answer', subagent_type: 'qa' },
+      tool_response: { status: 'completed', outputFile: path.join(cwd, 'out.txt') },
+    }));
+    assert.strictEqual(r2.status, 0);
+    const b = JSON.parse(fs.readFileSync(journalPath, 'utf8')).inFlightAgents.find((x) => x.description === 'file answer');
+    assert.strictEqual(b.outputPath, path.join(cwd, 'out.txt'));
+  } finally {
+    fs.rmSync(cwd, { recursive: true, force: true });
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});

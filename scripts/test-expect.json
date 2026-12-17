@@ -48,7 +48,7 @@
     "lib/repo-fs-linkretarget.test.js": 16,
     "lib/repo-fs-t82.test.js": 4,
     "bin/session-start.test.js": 32,
-    "bin/post-tool-use.test.js": 25,
+    "bin/post-tool-use.test.js": 28,
     "bin/user-prompt-submit.test.js": 9,
     "bin/user-prompt-submit-identity.test.js": 9,
     "bin/ag-hooks.test.js": 41,
@@ -501,7 +501,8 @@
       "a read-back that finds more than the one new entry names every extra one, says another run may have touched the index, and never prints success",
       "an unmerged odd entry is refused for its stage, not for a blob it does hold",
       "an empty odd file beside an empty .gitkeep: after the Finish the Undo is refused, after the Undo the Finish is refused, and one of the two names always remains",
-      "--drop-twin keeps only the entry it names: another file with the same blob is no substitute, and the pair must be the rename's shape"
+      "--drop-twin keeps only the entry it names: another file with the same blob is no substitute, and the pair must be the rename's shape",
+      "a stateless GitHub App token written in a wide spelling inside a binary file that is not wide text is found by the spelled search, as the classic one is"
     ]
   }
 }
