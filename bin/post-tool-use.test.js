@@ -21,7 +21,8 @@ function mk() {
   // /private/var form. Resolving here keeps the payload path and the hook's cwd
   // in the same physical form so the hook's lexical path.relative yields the
   // clean relative modifiedFiles entry the assertions expect (no-op off macOS).
-  return fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'coalhearth-ptu-')));
+  // The native form also expands a Windows 8.3 short name (RUNNER~1), as the hook does.
+  return fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'coalhearth-ptu-')));
 }
 
 // A project cwd for containedOutputDir's auto-anchor walk (hooks-safety.md §8):
