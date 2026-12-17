@@ -89,6 +89,7 @@ export function runPinned({ file, cwd, env = process.env, heapMb, fileTimeoutMs,
     const syncEnv = withStdoutSync(env);
     const childEnv = { ...syncEnv, NODE_OPTIONS: nodeOptionsWithHeap(syncEnv.NODE_OPTIONS, heapMb) };
     delete childEnv.NODE_TEST_CONTEXT; // a parent runner's variable switches a nested `node --test` to a binary format with no TAP
+    for (const k of Object.keys(childEnv)) if (/^GIT_/i.test(k)) delete childEnv[k]; // as wave-run.mjs does, because this lane starts its files itself
     const child = spawn(process.execPath, ['--test', '--test-reporter=tap', `--test-timeout=${fileTimeoutMs}`, '--test-force-exit', file], {
       cwd, env: childEnv, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32', windowsHide: true,
     });

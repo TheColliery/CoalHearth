@@ -91,6 +91,22 @@ test('runPinned: a names-lane child started with the sandboxed env sees the sand
   assert.equal(p.result.status, STATUS.PASS, `the pinned child saw the operator's folders: ${p.result.reason}`);
 });
 
+// The names lane starts its files itself, so it hands each child no GIT_ name, in any case, as wave-run does; a lower-case name and an unrelated one are kept.
+test('runPinned: a names-lane child is handed no GIT_ name, in any case, and another planted name still reaches it -- RED before the names lane drops them', async () => {
+  const planted = { GIT_DIR: path.join(SANDBOX, 'elsewhere', '.git'), GIT_INDEX_FILE: path.join(SANDBOX, 'index'), git_prefix: 'x/', PINNED_PROBE: 'kept' };
+  fs.writeFileSync(path.join(SANDBOX, 'pinned-git-names.fixture.mjs'), [
+    "import { test } from 'node:test'; import assert from 'node:assert/strict';",
+    "test('the pinned child sees no GIT_ name and keeps the probe', () => {",
+    "  assert.deepEqual(Object.keys(process.env).filter((k) => /^GIT_/i.test(k)), []);",
+    "  assert.equal(process.env.git_prefix, undefined);",
+    "  assert.equal(process.env.PINNED_PROBE, 'kept');",
+    '});',
+    '',
+  ].join(String.fromCharCode(10)));
+  const p = await runPinned({ file: 'pinned-git-names.fixture.mjs', cwd: SANDBOX, env: sandboxEnv(planted), ...LIMITS, fileClockMs: 60000 });
+  assert.equal(p.result.status, STATUS.PASS, `the pinned child saw a GIT_ name, or lost the probe: ${p.result.reason}`);
+});
+
 // ---- the pure parts -----------------------------------------------------------------------------------------------------------------------
 test('expectProblems: a complete manifest has none; a file with no entry, in both tables, a stray entry, a bad floor and a bad names list are each named', () => {
   const files = ['a.test.mjs', 'b.test.mjs'];
