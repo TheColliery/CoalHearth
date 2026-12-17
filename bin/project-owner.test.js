@@ -174,3 +174,76 @@ for (const bin of SINGLE_BINS) {
     assert.ok(r.stdout.includes('the journal in ' + outer + ' is not used'), 'the journal line names the folder');
   });
 }
+
+// ---- a home at the top of a disk, in process: nothing above the start folder with no .git is read, and the notice says why ----
+// The config loader and the journal's root walk are asked directly, with the global config folder pointed at the sandbox.
+function atVolumeRoot(t, { outerGit = false } = {}) {
+  const made = layout(t, { outerGit });
+  const cfgDir = fs.mkdtempSync(path.join(os.tmpdir(), 'coalhearth-owner-cfgdir-'));
+  t.after(() => fs.rmSync(cfgDir, { recursive: true, force: true }));
+  const saved = process.env.CLAUDE_CONFIG_DIR;
+  process.env.CLAUDE_CONFIG_DIR = cfgDir;
+  t.after(() => {
+    if (saved === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+    else process.env.CLAUDE_CONFIG_DIR = saved;
+  });
+  return { ...made, root: path.parse(made.base).root };
+}
+
+for (const lib of ['lib', 'plugin/lib']) {
+  test(`${lib}: at a home that is the top of a disk, a config above the start folder with no .git is not read`, (t) => {
+    const { start, root } = atVolumeRoot(t);
+    const restore = owner.install(fs, { hasGetuid: false });
+    t.after(restore);
+    const lc = require(path.join(REPO, lib, 'load-config.js'));
+    assert.notStrictEqual(lc.loadConfig({ cwd: start, home: root }).language, 'ja');
+  });
+
+  test(`${lib}: at a home that is the top of a disk, a config above the start folder under the runner's own .git is read`, (t) => {
+    const { start, root } = atVolumeRoot(t, { outerGit: true });
+    const restore = owner.install(fs, {});
+    t.after(restore);
+    const lc = require(path.join(REPO, lib, 'load-config.js'));
+    assert.strictEqual(lc.loadConfig({ cwd: start, home: root }).language, 'ja');
+  });
+}
+
+test('lib/contained-dir.js: at a home that is the top of a disk, a .coalhearth.json above the start folder with no .git marks nothing', (t) => {
+  const { outer, start, root } = atVolumeRoot(t);
+  fs.writeFileSync(path.join(outer, '.coalhearth.json'), '{}\n');
+  const restore = owner.install(fs, { hasGetuid: false });
+  t.after(restore);
+  const cd = require(path.join(REPO, 'lib', 'contained-dir.js'));
+  assert.strictEqual(cd.findWorkspaceRoot(start, root), null);
+});
+
+test('lib/contained-dir.js: at a home that is the top of a disk, a .git the runner owns above the start folder marks the folder', (t) => {
+  const { outer, start, root } = atVolumeRoot(t, { outerGit: true });
+  const restore = owner.install(fs, {});
+  t.after(restore);
+  const cd = require(path.join(REPO, 'lib', 'contained-dir.js'));
+  assert.strictEqual(cd.findWorkspaceRoot(start, root), outer);
+});
+
+for (const lib of ['lib', 'plugin/lib']) {
+  test(`${lib}: the notice at a home that is the top of a disk says it is not counted as inside home, and not "outside your home folder"`, (t) => {
+    const { outer, start, root } = atVolumeRoot(t);
+    const restore = owner.install(fs, { hasGetuid: false });
+    t.after(restore);
+    const lc = require(path.join(REPO, lib, 'load-config.js'));
+    const lines = lc.configNotices({ cwd: start, home: root });
+    const hit = lines.find((l) => l.includes(outer));
+    assert.ok(hit, lines.join(' | '));
+    assert.ok(hit.includes(outer + ' is not counted as inside your home folder, which is the top folder of the disk'), hit);
+    assert.ok(!hit.includes('outside your home folder'), hit);
+  });
+}
+
+test('the ESM twin: at a home that is the top of a disk, the notice says it is not counted as inside home', async (t) => {
+  const { outer, start, root } = atVolumeRoot(t);
+  const lines = await twinNotices(t, { cwd: start, home: root, hasGetuid: false });
+  const hit = lines.find((l) => l.includes(outer));
+  assert.ok(hit, lines.join(' | '));
+  assert.ok(hit.includes(outer + ' is not counted as inside your home folder, which is the top folder of the disk'), hit);
+  assert.ok(!hit.includes('outside your home folder'), hit);
+});

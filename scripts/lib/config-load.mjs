@@ -86,16 +86,20 @@ function notReadLine(cwd, home, root, canonicalPath) {
   if (!moved && !left) return null;
   // A folder with a .git that the runner does not own is passed over: the notice says so rather than asking for git init.
   const gitAt = (dir) => fs.existsSync(path.join(dir, '.git'));
+  // A home that is the top folder of a disk is no home (lib/project-root.js isInside), so the outside wording says why.
+  const outside = path.dirname(physical(home)) === physical(home)
+    ? ' is not counted as inside your home folder, which is the top folder of the disk'
+    : ' is outside your home folder';
   const line = moved
     ? (gitAt(old)
       ? 'NOT READ: ' + old + ' has a .git but could not be confirmed as yours, so no config or journal is read from it; the project folder is now ' + root
         + '. If ' + old + ' is your project, start the session in it.'
-      : 'NOT READ: ' + old + ' is outside your home folder, so a config file there no longer marks the project; the project folder is now ' + root
+      : 'NOT READ: ' + old + outside + ', so a config file there no longer marks the project; the project folder is now ' + root
         + '. If ' + old + ' is your project, run git init in it and start the session there: its config and journal then count again. Otherwise put the config at ' + canonicalPath + '.')
       + (left ? ' A journal left in ' + path.join(left, '.claude', 'coalhearth') + ' stays there and is not resumed.' : '')
     : (gitAt(left)
       ? 'NOT READ: the journal in ' + left + ' is not used, because its .git could not be confirmed as yours; if ' + left + ' is your project, start the session in it.'
-      : 'NOT READ: the journal in ' + left + ' is outside your home folder and is no longer used; run git init in ' + left + ' and start the session there if it is your project.');
+      : 'NOT READ: the journal in ' + left + outside + ' and is no longer used; run git init in ' + left + ' and start the session there if it is your project.');
   return line + (nowAt ? '' : ' Also, no journal is recorded here until this folder has a .git or a .coalhearth.json.');
 }
 
