@@ -13,6 +13,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { findWorkspaceRoot } = require('./contained-dir.js');
+const { clip } = require('./one-line.js');
 const { buildStateSnapshot } = require('./state-snapshot.js');
 const { HandoffJournal } = require('./handoff-journal.js');
 
@@ -48,7 +49,8 @@ function firstString(obj, keys) {
 
 // Board #94 (issue #13): the single highest-value gap named by the operator was "no
 // per-subagent progress record" — when a spawn resolves (this hook fires exactly once
-// per Agent/Task/Workflow call, AT resolution, success or failure), extractSpawn used
+// per Agent/Task/Workflow call that succeeds; on Claude Code a failed call fires another event,
+// PostToolUseFailure, which this plugin does not register), extractSpawn used
 // to discard tool_response entirely except for a residue path. deriveStatus/deriveOutcome
 // capture what it actually says, so a revive-vs-defer decision has something to price.
 //
@@ -82,7 +84,7 @@ function deriveOutcome(resp) {
     : undefined;
   const raw = str(resp.error) || str(resp.summary) || str(resp.message) || str(resp.result) || str(resp.output) || str(resp.text) || str(resp.content) || str(blocks);
   if (!raw) return undefined;
-  return raw.length > OUTCOME_CAP ? `${raw.slice(0, OUTCOME_CAP)}…` : raw;
+  return raw.length > OUTCOME_CAP ? `${clip(raw, OUTCOME_CAP)}…` : raw;
 }
 
 // Extract an in-flight-subagent record from a spawn tool_call payload (Incident E).
@@ -134,7 +136,7 @@ function parseToolPayload(payload) {
  * The folder the snapshot reads task.md, AGENTS.md and the touched-file relativization from:
  * the project root (findWorkspaceRoot) when there is one, so a step taken from a subfolder reads the
  * project's files. The raw cwd is kept when its physical path already IS that root, so a project
- * opened through a link still stores relative entries. No root -> the cwd, as before.
+ * opened through a link at its root still stores relative entries. No root -> the cwd, as before.
  */
 function snapshotBase(cwd) {
   let root = null;

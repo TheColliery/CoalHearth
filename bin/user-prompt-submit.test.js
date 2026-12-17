@@ -210,3 +210,31 @@ for (const [label, hook] of [['bin', HOOK], ['plugin/bin', PLUGIN_UPS_HOOK]]) {
     }
   });
 }
+
+for (const [label, hook] of [['bin', HOOK], ['plugin/bin', PLUGIN_UPS_HOOK]]) {
+  const spawned = (description) => [{ description, status: 'completed', outcome: 'clean', spawnedAt: 't1' }];
+  const prompt = (cwd, home, projectDir, payloadCwd) => {
+    const env = { ...process.env, USERPROFILE: home, HOME: home, TEMP: home, TMP: home, TMPDIR: home, CLAUDE_CONFIG_DIR: '' };
+    if (projectDir !== undefined) env.CLAUDE_PROJECT_DIR = projectDir;
+    return spawnSync(process.execPath, [hook], { cwd, env, input: JSON.stringify({ session_id: 's1', cwd: payloadCwd }), encoding: 'utf8', timeout: 20000 });
+  };
+
+  test(`${label}: CLAUDE_PROJECT_DIR wins over the payload cwd`, (t) => {
+    const [root, other, home] = [mkProject(), mkProject(), mk()];
+    t.after(() => { for (const d of [root, other, home]) fs.rmSync(d, { recursive: true, force: true }); });
+    seedJournal(root, spawned('lint the tree'));
+    seedJournal(other, spawned('build the docs'));
+    const r = prompt(other, home, root, other);
+    assert.match(r.stdout, /lint the tree/);
+    assert.doesNotMatch(r.stdout, /build the docs/);
+  });
+
+  test(`${label}: with CLAUDE_PROJECT_DIR missing or unusable, the payload cwd names the project`, (t) => {
+    const [root, elsewhere, home] = [mkProject(), mkProject(), mk()];
+    t.after(() => { for (const d of [root, elsewhere, home]) fs.rmSync(d, { recursive: true, force: true }); });
+    for (const projectDir of [undefined, path.join(root, 'no-such-folder')]) {
+      seedJournal(root, spawned('lint the tree'));
+      assert.match(prompt(elsewhere, home, projectDir, root).stdout, /lint the tree/, String(projectDir));
+    }
+  });
+}

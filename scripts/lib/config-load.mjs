@@ -10,6 +10,9 @@ import os from 'node:os';
 import { createRequire } from 'node:module';
 import { parseJsonc } from './jsonc.mjs';
 import projectRoot from '../../lib/project-root.js';
+import oneLineModule from '../../lib/one-line.js';
+
+const { oneLine } = oneLineModule;
 
 const { physical, isInside, findMarkedRoot } = projectRoot;
 export { physical };
@@ -76,7 +79,7 @@ function notReadLine(cwd, home, root, canonicalPath) {
   if (!old || physical(old) === physical(root)) return null;
   const left = path.join(old, '.claude', 'coalhearth');
   return 'NOT READ: ' + old + ' is outside your home folder, so a config file there no longer marks the project; the project folder is now ' + root
-    + '. If ' + old + ' is your project, run git init in it, or put the config at ' + canonicalPath + '.'
+    + '. If ' + old + ' is your project, run git init in it: its config and journal then count again. Otherwise put the config at ' + canonicalPath + '.'
     + (fs.existsSync(path.join(left, 'session_handoff.json')) ? ' A journal left in ' + left + ' stays there and is not resumed.' : '');
 }
 
@@ -193,7 +196,8 @@ export function configNotices(opts) {
         }
       }
     }
-    return lines;
+    // A line carries folder names from disk: each finished line is made one line.
+    return lines.map((l) => oneLine(l, 2000));
   } catch {
     return [];
   }

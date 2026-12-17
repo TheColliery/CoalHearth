@@ -779,3 +779,41 @@ for (const [label, hook] of [['bin', HOOK], ['plugin/bin', PLUGIN_HOOK]]) {
     }
   });
 }
+
+for (const [label, hook] of [['bin', HOOK], ['plugin/bin', PLUGIN_HOOK]]) {
+  const journalData = (root) => JSON.parse(fs.readFileSync(path.join(root, '.claude', 'coalhearth', 'session_handoff.json'), 'utf8'));
+  const write = (file) => JSON.stringify({ session_id: 's-leg', tool_name: 'Write', tool_input: { file_path: file } });
+
+  test(`${label}: a project opened through a link stores the touched file relative`, (t) => {
+    const base = mk();
+    const home = mk();
+    t.after(() => { fs.rmSync(base, { recursive: true, force: true }); fs.rmSync(home, { recursive: true, force: true }); });
+    const real = path.join(base, 'real');
+    const link = path.join(base, 'link');
+    fs.mkdirSync(path.join(real, '.git'), { recursive: true });
+    fs.symlinkSync(real, link, 'junction');
+    const seen = spawnSync(process.execPath, ['-p', 'process.cwd()'], { cwd: link, encoding: 'utf8', timeout: 20000 }).stdout.trim();
+    if (seen !== link) return t.skip('this platform hands a child the resolved cwd, so no link spelling reaches the hook');
+    assert.strictEqual(runWithProjectDir(hook, link, home, undefined, write(path.join(link, 'a.js'))).status, 0);
+    assert.deepStrictEqual(journalData(real).modifiedFiles, ['a.js']);
+  });
+
+  test(`${label}: a relative file path taken in a subfolder is stored relative to the root`, (t) => {
+    const root = mkProject();
+    const home = mk();
+    t.after(() => { fs.rmSync(root, { recursive: true, force: true }); fs.rmSync(home, { recursive: true, force: true }); });
+    fs.mkdirSync(path.join(root, 'src'));
+    assert.strictEqual(runWithProjectDir(hook, path.join(root, 'src'), home, undefined, write('a.js')).status, 0);
+    assert.deepStrictEqual(journalData(root).modifiedFiles, [path.join('src', 'a.js')]);
+  });
+
+  test(`${label}: only the text blocks of a reply are its outcome, and a null block is passed over`, (t) => {
+    const root = mkProject();
+    const home = mk();
+    t.after(() => { fs.rmSync(root, { recursive: true, force: true }); fs.rmSync(home, { recursive: true, force: true }); });
+    const content = [null, { type: 'image', text: 'x' }, { type: 'text', text: 'y' }];
+    const payload = JSON.stringify({ session_id: 's-leg', tool_name: 'Agent', tool_input: { description: 'd' }, tool_response: { status: 'completed', content } });
+    assert.strictEqual(runWithProjectDir(hook, root, home, undefined, payload).status, 0);
+    assert.strictEqual(journalData(root).inFlightAgents[0].outcome, 'y');
+  });
+}

@@ -9,6 +9,7 @@
 // always tells the agent to VERIFY against git, never to blind-trust the journal.
 const fs = require('node:fs');
 const path = require('node:path');
+const { oneLine } = require('./one-line.js');
 const { containedOutputDir, findWorkspaceRoot, anchorRoot, makePinCheck } = require('./contained-dir.js');
 const { readRepoFileBounded, MAX_CONFIG_BYTES, MAX_JOURNAL_BYTES } = require('./repo-fs.js');
 const { claudeBaseDir } = require('./load-config.js');
@@ -203,18 +204,20 @@ class ResumeEngine {
     // unrecoverable. checklist items are filtered to objects for the same reason.
     //
     // EVERY field built below is UNTRUSTED (board #142/U11-A1 — see the fence() comment
-    // above) and is rendered as plain text, never markdown, for the fenced snapshot block.
+    // above) and is rendered as plain text, never markdown, for the fenced snapshot block. Each value is made
+    // one line, so it cannot write a section of its own inside that block; a subagent's fields are cut too.
+    const flat = (v) => oneLine(v, Infinity);
     const plan = (data.activePlan && typeof data.activePlan === 'object') ? data.activePlan : {};
     const checklist = asArray(data.checklist)
       .filter((item) => item && typeof item === 'object')
-      .map((item) => `[${item.status === 'done' ? 'x' : item.status === 'doing' ? '/' : ' '}] ${item.task}`)
+      .map((item) => `[${item.status === 'done' ? 'x' : item.status === 'doing' ? '/' : ' '}] ${flat(item.task)}`)
       .join('\n') || '(none)';
     // R14 FIXBACK: lib/journal-cap.js keeps the journal under the reader's bound by dropping the OLDEST entries and counting
     // them; say so, so a truncation is never silent. Number() is strict (a non-numeric string collapses to 0), like _orphanSweep,
     // and the count is the only thing interpolated.
     const droppedLine = (n, what) => (Number(n) > 0 ? `- ... ${Math.floor(Number(n))} earlier ${what} not listed (the journal keeps the most recent)` : '');
     const withDropped = (lines, n, what) => [...lines, droppedLine(n, what)].filter(Boolean).join('\n') || '(none)';
-    const files = withDropped(asArray(data.modifiedFiles).map((f) => `- ${f}`), data.modifiedFilesDropped, 'path(s)');
+    const files = withDropped(asArray(data.modifiedFiles).map((f) => `- ${flat(f)}`), data.modifiedFilesDropped, 'path(s)');
     // In-flight subagents at interruption (Incident E; status/outcome added board #94,
     // issue #13 — the highest-value gap the operator named: "no per-subagent progress
     // record ... a single line would have changed the decision immediately"). HONEST
@@ -224,12 +227,12 @@ class ResumeEngine {
     const rawAgents = asArray(data.inFlightAgents).filter((a) => a && typeof a === 'object');
     const agents = withDropped(rawAgents
       .map((a) => {
-        const type = a.subagentType ? ` [${a.subagentType}]` : '';
-        const status = a.status ? ` -- status: ${a.status}` : '';
-        const outcome = a.outcome ? ` -- outcome: ${a.outcome}` : '';
-        const out = a.outputPath ? ` -- residue: ${a.outputPath}` : '';
-        const at = a.spawnedAt ? ` (recorded ${a.spawnedAt})` : '';
-        return `- ${a.description || '(no description)'}${type}${status}${outcome}${out}${at}`;
+        const type = a.subagentType ? ` [${oneLine(a.subagentType, 200)}]` : '';
+        const status = a.status ? ` -- status: ${oneLine(a.status, 200)}` : '';
+        const outcome = a.outcome ? ` -- outcome: ${oneLine(a.outcome, 300)}` : '';
+        const out = a.outputPath ? ` -- residue: ${oneLine(a.outputPath, 400)}` : '';
+        const at = a.spawnedAt ? ` (recorded ${oneLine(a.spawnedAt, 200)})` : '';
+        return `- ${oneLine(a.description || '(no description)', 200)}${type}${status}${outcome}${out}${at}`;
       }), data.inFlightAgentsDropped, 'subagent record(s)');
     // issue #13 symptoms #3+#4: a reported `status` is self-reported by the subagent's
     // own tool_response and has been OBSERVED WRONG (one subagent reported `failed` and
@@ -240,8 +243,8 @@ class ResumeEngine {
     const agentsNote = rawAgents.length
       ? '\n> ⚠️ A `status`/outcome in the snapshot above is self-reported by the subagent and is **not reliable on its own** — a subagent has reported `failed` while having actually completed. Verify liveness (resume/recall the subagent) before deciding to re-dispatch or discard; resuming is cheap (often 1-2 tool calls) — try it before waiting on any stated reset time.'
       : '';
-    const nextSteps = asArray(plan.nextSteps).map((s) => `- ${s}`).join('\n') || '(none)';
-    const constraints = asArray(plan.constraints).map((c) => `- ${c}`).join('\n') || '(none)';
+    const nextSteps = asArray(plan.nextSteps).map((s) => `- ${flat(s)}`).join('\n') || '(none)';
+    const constraints = asArray(plan.constraints).map((c) => `- ${flat(c)}`).join('\n') || '(none)';
     const staleNote = 'The session was interrupted before it reported completion.';
 
     // board #142/U11-A1 findings-back (MEDIUM): _orphanSweep lives in the SAME untrusted
@@ -294,12 +297,12 @@ class ResumeEngine {
     // The UNTRUSTED SNAPSHOT: every value above is plain text, one fence, nothing here can
     // become markdown structure (board #142/U11-A1 — see the class comment on fence()).
     const snapshot = fence([
-      `Session ID: ${data.sessionId || 'unknown'}`,
-      `Last update: ${data.timestamp || 'unknown'}`,
-      `Recorded transcript path: ${transcriptPath || '(none)'}`,
+      `Session ID: ${flat(data.sessionId || 'unknown')}`,
+      `Last update: ${flat(data.timestamp || 'unknown')}`,
+      `Recorded transcript path: ${flat(transcriptPath || '(none)')}`,
       '',
       'Goal:',
-      plan.goal || '(none)',
+      flat(plan.goal || '(none)'),
       '',
       'Checklist:',
       checklist,

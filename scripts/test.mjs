@@ -68,6 +68,7 @@ const TESTS = [
   'lib/state-snapshot.test.js',
   'lib/load-config.test.js',
   'lib/project-root.test.js',
+  'lib/one-line.test.js',
   'lib/contained-dir.test.js',
   'lib/temp-name.test.js',
   'lib/repo-fs.test.js',

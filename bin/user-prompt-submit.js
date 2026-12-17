@@ -30,6 +30,7 @@ const { ResumeEngine, fence } = require('../lib/resume-engine.js');
 const { HandoffJournal } = require('../lib/handoff-journal.js');
 const { loadConfig } = require('../lib/load-config.js');
 const { firstString } = require('../lib/journal-step.js');
+const { oneLine } = require('../lib/one-line.js');
 
 // A spawn is "worth nudging about" once it has RESOLVED (status is set by board #94's
 // deriveStatus — 'completed' or 'failed'; 'unknown' means tool_response gave no
@@ -45,11 +46,6 @@ function unsurfacedResolved(agents) {
 // is made a space, so a field cannot start a line of its own; at most NUDGE_ENTRY_MAX entries print, and the rest are counted.
 const NUDGE_FIELD_MAX = 200;
 const NUDGE_ENTRY_MAX = 10;
-
-function oneLine(value, max) {
-  const flat = String(value == null ? '' : value).replace(new RegExp('[\u0000-\u001f\u007f' + String.fromCharCode(0x2028, 0x2029) + ']+', 'g'), ' ').trim();
-  return flat.length > max ? `${flat.slice(0, max)}…` : flat;
-}
 
 function formatNudge(entries) {
   const shown = entries.slice(0, NUDGE_ENTRY_MAX);
