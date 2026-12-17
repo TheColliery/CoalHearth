@@ -11,8 +11,10 @@ import { createRequire } from 'node:module';
 import { parseJsonc } from './jsonc.mjs';
 import projectRoot from '../../lib/project-root.js';
 import oneLineModule from '../../lib/one-line.js';
+import containedDir from '../../lib/contained-dir.js';
 
 const { oneLine } = oneLineModule;
+const { findWorkspaceRoot, isProjectMarked } = containedDir;
 
 const { physical, isInside, findMarkedRoot } = projectRoot;
 export { physical };
@@ -76,11 +78,18 @@ function notReadLine(cwd, home, root, canonicalPath) {
   const dir = physical(cwd);
   if (isInside(dir, physical(home))) return null;
   const old = findMarkedRoot(cwd, home, hasRootMarker, true);
-  if (!old || physical(old) === physical(root)) return null;
-  const left = path.join(old, '.claude', 'coalhearth');
-  return 'NOT READ: ' + old + ' is outside your home folder, so a config file there no longer marks the project; the project folder is now ' + root
-    + '. If ' + old + ' is your project, run git init in it: its config and journal then count again. Otherwise put the config at ' + canonicalPath + '.'
-    + (fs.existsSync(path.join(left, 'session_handoff.json')) ? ' A journal left in ' + left + ' stays there and is not resumed.' : '');
+  const moved = old && physical(old) !== physical(root);
+  // The journal has its own, shorter marker list (lib/contained-dir.js), so its folder can move when the config's does not.
+  const wasAt = findMarkedRoot(cwd, home, isProjectMarked, true);
+  const nowAt = findWorkspaceRoot(cwd, home);
+  const left = wasAt && (!nowAt || physical(wasAt) !== physical(nowAt)) && fs.existsSync(path.join(wasAt, '.claude', 'coalhearth', 'session_handoff.json')) ? wasAt : null;
+  if (!moved && !left) return null;
+  const line = moved
+    ? 'NOT READ: ' + old + ' is outside your home folder, so a config file there no longer marks the project; the project folder is now ' + root
+      + '. If ' + old + ' is your project, run git init in it: its config and journal then count again. Otherwise put the config at ' + canonicalPath + '.'
+      + (left ? ' A journal left in ' + path.join(left, '.claude', 'coalhearth') + ' stays there and is not resumed.' : '')
+    : 'NOT READ: the journal in ' + left + ' is outside your home folder and is no longer used; run git init in ' + left + ' if it is your project.';
+  return line + (nowAt ? '' : ' Also, no journal is recorded here until this folder has a .git or a .coalhearth.json.');
 }
 
 // Namespace campaign (#69+#39, owner-designated 2026-08-08). Per-project config lives
@@ -197,7 +206,7 @@ export function configNotices(opts) {
       }
     }
     // A line carries folder names from disk: each finished line is made one line.
-    return lines.map((l) => oneLine(l, 2000));
+    return lines.map((l) => oneLine(l, 4000));
   } catch {
     return [];
   }
