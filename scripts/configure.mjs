@@ -412,7 +412,8 @@ function main() {
     // read) is a loud refusal -- never "absent", which would overwrite the one copy of a file the user wrote. The
     // global layer keeps following links (a dotfile manager's symlink is legitimate there) but is still bounded.
     const readRoot = isGlobal ? null : projectRoot;
-    const got = readRepoBytesWithIdentity(readPath, readRoot, MAX_CONFIG_BYTES);
+    const readFrom = isGlobal ? lockTarget : readPath; // the file the lock covers, also when a link is turned during the run
+    const got = readRepoBytesWithIdentity(readFrom, readRoot, MAX_CONFIG_BYTES);
     let rawConfig = null;
     let rawBytes = null;
     if (got.bytes !== null) {
@@ -493,7 +494,7 @@ function main() {
       const now = readRepoBytesWithIdentity(p, readRoot, MAX_CONFIG_BYTES);
       return bytes === null ? now.why === 'absent' : now.bytes !== null && now.bytes.equals(bytes);
     };
-    const moved = !same(readPath, rawBytes) ? readPath : (writePath !== readPath && !same(writePath, null) ? writePath : null);
+    const moved = !same(readFrom, rawBytes) ? readPath : (writePath !== readPath && !same(writePath, null) ? writePath : null);
     if (moved !== null) {
       process.exitCode = 1;
       sayChanged(moved);

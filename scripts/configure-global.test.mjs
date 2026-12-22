@@ -40,11 +40,11 @@ function sandbox(t) {
 }
 
 // Runs configure.mjs in `dir`, with HOME, TEMP and CLAUDE_CONFIG_DIR inside `home` (no real config reaches the child).
-function run(dir, home, args) {
+function run(dir, home, args, nodeArgs = []) {
   const env = {};
   for (const [k, v] of Object.entries(process.env)) if (!SANDBOXED_KEYS.includes(k.toUpperCase()) && !/^GIT_/i.test(k)) env[k] = v;
   for (const k of SANDBOXED_KEYS) env[k] = k === 'CLAUDE_CONFIG_DIR' ? path.join(home, '.claude') : home;
-  const r = spawnSync(process.execPath, [script, ...args], {
+  const r = spawnSync(process.execPath, [...nodeArgs, script, ...args], {
     cwd: dir, encoding: 'utf8', timeout: 60000, killSignal: 'SIGKILL', env: { ...env, NODE_OPTIONS: '--max-old-space-size=2048' },
   });
   assert.equal(r.error, undefined, 'the child ran');
@@ -193,3 +193,33 @@ test('a global config link to a file that does not exist yet creates that file a
   assert.ok(fs.lstatSync(globalFile(home)).isSymbolicLink(), 'the link is still a link');
   assert.equal(JSON.parse(fs.readFileSync(target, 'utf8')).update.updateMode, 'remind', 'the created target holds the new bytes');
 });
+
+// CLAUDE_CONFIG_DIR may be a folder link, and a run may meet the moment it is turned to another folder. A folder link needs no privilege on
+// Windows ('junction'). Whenever it is turned, the run changes one config: the one its lock covers.
+for (const [label, turn, changed] of [
+  ['after the lock is made', "fs.openSync = (f, ...r) => { const fd = open(f, ...r); if (r[0] === 'wx' && String(f).endsWith('.lock')) go(); return fd; };", 'second'],
+  ['after the target is compared', "let locked = false; fs.openSync = (f, ...r) => { const fd = open(f, ...r); if (r[0] === 'wx' && String(f).endsWith('.lock')) locked = true; return fd; }; const real = fs.realpathSync.native; fs.realpathSync.native = (p, ...r) => { const v = real(p, ...r); if (locked && String(p) === file) go(); return v; };", 'first'],
+]) {
+  test(`configure --global: a config folder link turned ${label} mixes no two configs`, (t) => {
+    const dir = sandbox(t);
+    const home = path.join(dir, 'home');
+    const link = path.join(home, '.claude');
+    const folder = { first: path.join(home, 'first'), second: path.join(home, 'second') };
+    const text = { first: '{"language":"th"}', second: '{"language":"ja"}' };
+    for (const k of ['first', 'second']) { fs.mkdirSync(folder[k], { recursive: true }); fs.writeFileSync(path.join(folder[k], '.coalhearth.json'), text[k]); }
+    fs.symlinkSync(folder.first, link, 'junction');
+    const preload = path.join(home, 'turn.cjs');
+    fs.writeFileSync(preload, `const fs = require('node:fs'); const link = ${JSON.stringify(link)}; const file = ${JSON.stringify(path.join(link, '.coalhearth.json'))};
+      const open = fs.openSync; let done = false;
+      const go = () => { if (done) return; done = true; fs.unlinkSync(link); fs.symlinkSync(${JSON.stringify(folder.second)}, link, 'junction'); };
+      ${turn}`);
+    const r = run(dir, home, ['--global', '--update.updateMode', 'remind'], ['--require', preload]);
+    assert.equal(fs.realpathSync.native(link), fs.realpathSync.native(folder.second), 'the link was turned during the run');
+    assert.equal(r.status, 0, r.out);
+    for (const k of ['first', 'second']) {
+      const now = JSON.parse(fs.readFileSync(path.join(folder[k], '.coalhearth.json'), 'utf8'));
+      assert.deepEqual(now, k === changed ? { ...JSON.parse(text[k]), update: { updateMode: 'remind' } } : JSON.parse(text[k]));
+      assert.ok(!fs.existsSync(path.join(folder[k], '.coalhearth.json.lock')), 'no lock is left');
+    }
+  });
+}
