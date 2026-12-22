@@ -24,7 +24,7 @@
     "scripts/lib/engine.test.mjs": 45,
     "scripts/lib/wave-run.test.mjs": 52,
     "scripts/lib/suite-run.test.mjs": 44,
-    "scripts/build-plugin.test.mjs": 25,
+    "scripts/build-plugin.test.mjs": 36,
     "scripts/hooks-exec-form.test.mjs": 9,
     "scripts/folder-pin.test.mjs": 9,
     "scripts/repo-fs.test.mjs": 2,

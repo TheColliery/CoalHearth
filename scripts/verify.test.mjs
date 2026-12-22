@@ -154,7 +154,7 @@ function expectedSurfaceCount(tmp) {
     + countRecursive(path.join(tmp, 'commands'), (n) => n.endsWith('.md'))
     + countRecursive(path.join(tmp, 'scripts'), NOT_TEST_MJS)
     + countRecursive(path.join(tmp, 'bin'), NOT_TEST_JS)
-    + countRecursive(path.join(tmp, 'lib'), NOT_TEST_JS)
+    + countRecursive(path.join(tmp, 'lib'), (n) => /\.c?js$/.test(n) && !n.endsWith('.test.js')) // the pointer-check lib row: .js and .cjs
     + countRecursive(path.join(tmp, '.githooks'), () => true);
 }
 

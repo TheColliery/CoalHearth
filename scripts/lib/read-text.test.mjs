@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { FORMS } from './read-text-forms.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-const LIB = path.join(REPO, 'lib', 'read-text.js');
+const LIB = path.join(REPO, 'lib', 'read-text.cjs');
 const viaRequire = createRequire(import.meta.url)(LIB);
 const viaImport = await import(pathToFileURL(LIB).href);
 

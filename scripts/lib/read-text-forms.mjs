@@ -1,4 +1,4 @@
-// The rows every reader of lib/read-text.js is tested against: bytes, the cap (or none), and the answer that row must give.
+// The rows every reader of lib/read-text.cjs is tested against: bytes, the cap (or none), and the answer that row must give.
 const U = (s) => Buffer.from(s, 'utf8');
 const B = (...n) => Buffer.from(n);
 const BOM = B(0xef, 0xbb, 0xbf);
