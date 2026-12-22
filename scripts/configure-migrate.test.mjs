@@ -53,7 +53,7 @@ const PRELOAD_WRITE = [
   "const target = process.env.R29MI_TARGET; const mode = process.env.R29MI_MODE; let done = false;",
   "const origWrite = fs.writeFileSync;",
   "fs.writeFileSync = function (p, ...rest) {",
-  "  if (!done && target && fs.existsSync(target)) {",
+  "  if (!done && target && fs.existsSync(target) && !String(p).endsWith('.lock')) {",
   "    done = true;",
   "    if (mode === 'append') fs.appendFileSync(target, '\\n');",
   "    if (mode === 'replace') { const b = fs.readFileSync(target); origWrite(target, Buffer.from(b.toString('utf8').replace('auto', 'zzzz'), 'utf8')); }",

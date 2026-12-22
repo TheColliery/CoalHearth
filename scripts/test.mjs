@@ -42,6 +42,7 @@ const TESTS = [
   'scripts/lib/jsonc.test.mjs',
   'scripts/lib/jsonc-linear.test.mjs',
   'scripts/lib/read-text.test.mjs',
+  'scripts/lib/config-lock.test.mjs',
   'scripts/lib/git-env.test.mjs',
   'scripts/lib/git-env-census.test.mjs',
   'scripts/git-env-pins.test.mjs',

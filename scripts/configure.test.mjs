@@ -557,3 +557,404 @@ test('R20: a --global run that passes no CLAUDE_CONFIG_DIR of its own never touc
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.deepEqual(fs.readdirSync(operatorDir), [], 'the operator\'s config directory was not written');
 });
+
+// ---------------------------------------------------------------- two runs at once, the lock, and the decode refusal
+// A child run is spawned and awaited; a kill timeout ends a run that does not finish.
+import { spawn } from 'node:child_process';
+function runAsync(cwd, args) {
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, [script, ...args], { cwd, env: sandboxedEnv() });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (d) => { stdout += d; });
+    child.stderr.on('data', (d) => { stderr += d; });
+    const kill = setTimeout(() => child.kill(), 20000);
+    child.on('close', (status) => { clearTimeout(kill); resolve({ status, stdout, stderr }); });
+  });
+}
+
+test('two runs at once on one config: both settings are in the file', async (t) => {
+  for (let round = 0; round < 12; round++) {
+    const dir = sandboxProject(t);
+    const [a, b] = await Promise.all([
+      runAsync(dir, ['--language', 'en']),
+      runAsync(dir, ['--journal.atomicityRetries', '3']),
+    ]);
+    assert.equal(a.status, 0, `round ${round}, first run: ${a.stderr}`);
+    assert.equal(b.status, 0, `round ${round}, second run: ${b.stderr}`);
+    const cfg = JSON.parse(fs.readFileSync(ownDirConfig(dir), 'utf8'));
+    assert.equal(cfg.language, 'en', `round ${round}: the first setting is missing`);
+    assert.equal(cfg.journal.atomicityRetries, 3, `round ${round}: the second setting is missing`);
+    assert.ok(!fs.existsSync(ownDirConfig(dir) + '.lock'), `round ${round}: the lock was left behind`);
+  }
+});
+
+test('a held lock: the run waits, says who holds it, exits 1, and the config is byte for byte the same', (t) => {
+  const dir = sandboxProject(t);
+  fs.mkdirSync(path.dirname(ownDirConfig(dir)), { recursive: true });
+  const before = Buffer.from('{"language":"fr"}\n');
+  fs.writeFileSync(ownDirConfig(dir), before);
+  fs.writeFileSync(ownDirConfig(dir) + '.lock', '999999.0123456789abcdef');
+  const r = run(dir, ['--language', 'en']);
+  assert.equal(r.status, 1, r.stderr);
+  assert.match(r.stderr, /another run of this command is writing/);
+  assert.ok(fs.readFileSync(ownDirConfig(dir)).equals(before), 'the config is unchanged');
+  assert.ok(fs.existsSync(ownDirConfig(dir) + '.lock'), 'the other run\'s lock is left alone');
+});
+
+test('a lock 20 seconds old is not taken: the run waits, exits 1, and the lock stays', (t) => {
+  const dir = sandboxProject(t);
+  fs.mkdirSync(path.dirname(ownDirConfig(dir)), { recursive: true });
+  fs.writeFileSync(ownDirConfig(dir) + '.lock', '999999.0123456789abcdef');
+  const old = new Date(Date.now() - 20000);
+  fs.utimesSync(ownDirConfig(dir) + '.lock', old, old);
+  const r = run(dir, ['--language', 'en']);
+  assert.equal(r.status, 1, r.stderr);
+  assert.ok(fs.existsSync(ownDirConfig(dir) + '.lock'));
+});
+
+test('a lock 120 seconds old is taken as dead, and the run writes', (t) => {
+  const dir = sandboxProject(t);
+  fs.mkdirSync(path.dirname(ownDirConfig(dir)), { recursive: true });
+  fs.writeFileSync(ownDirConfig(dir) + '.lock', '999999.0123456789abcdef');
+  const old = new Date(Date.now() - 120000);
+  fs.utimesSync(ownDirConfig(dir) + '.lock', old, old);
+  const r = run(dir, ['--language', 'en']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(JSON.parse(fs.readFileSync(ownDirConfig(dir), 'utf8')).language, 'en');
+  assert.ok(!fs.existsSync(ownDirConfig(dir) + '.lock'));
+});
+
+test('a config that is not UTF-8 is refused: same bytes, no backup, exit 1', (t) => {
+  const dir = sandboxProject(t);
+  fs.mkdirSync(path.dirname(ownDirConfig(dir)), { recursive: true });
+  const before = Buffer.from([0x7b, 0x22, 0xff, 0x22, 0x3a, 0x31, 0x7d]);
+  fs.writeFileSync(ownDirConfig(dir), before);
+  const r = run(dir, ['--language', 'en']);
+  assert.equal(r.status, 1, r.stderr);
+  assert.match(r.stderr, /is not UTF-8 text: it holds a byte that is not valid UTF-8 -- save it as UTF-8 text with no NUL byte in it, or move it away/);
+  assert.ok(fs.readFileSync(ownDirConfig(dir)).equals(before), 'the config is untouched');
+  assert.ok(!fs.existsSync(ownDirConfig(dir) + '.bak'), 'no backup is written');
+  assert.ok(!fs.existsSync(ownDirConfig(dir) + '.lock'), 'no lock is left');
+});
+
+test('a UTF-16 config with a mark is refused and named as UTF-16', (t) => {
+  const dir = sandboxProject(t);
+  fs.mkdirSync(path.dirname(ownDirConfig(dir)), { recursive: true });
+  const before = Buffer.from('\ufeff{}', 'utf16le');
+  fs.writeFileSync(ownDirConfig(dir), before);
+  const r = run(dir, ['--language', 'en']);
+  assert.equal(r.status, 1, r.stderr);
+  assert.match(r.stderr, /it looks like UTF-16/);
+  assert.ok(fs.readFileSync(ownDirConfig(dir)).equals(before), 'the config is untouched');
+});
+
+test('a config with a UTF-8 mark is still read and written', (t) => {
+  const dir = sandboxProject(t);
+  fs.mkdirSync(path.dirname(ownDirConfig(dir)), { recursive: true });
+  fs.writeFileSync(ownDirConfig(dir), Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('{"language":"fr"}')]));
+  const r = run(dir, ['--journal.atomicityRetries', '3']);
+  assert.equal(r.status, 0, r.stderr);
+  const cfg = JSON.parse(fs.readFileSync(ownDirConfig(dir), 'utf8'));
+  assert.equal(cfg.language, 'fr', 'the setting under the mark is kept');
+  assert.equal(cfg.journal.atomicityRetries, 3);
+});
+
+test('a refusal leaves no lock and no new folder: an unknown flag', (t) => {
+  const dir = sandboxProject(t);
+  const r = run(dir, ['--no-such-flag', 'x']);
+  assert.equal(r.status, 1, r.stderr);
+  assert.ok(!fs.existsSync(path.join(dir, '.claude')), 'no config folder is made');
+});
+
+// ---------------------------------------------------------------- the rest of the lock and refusal cases
+test('two runs at once with no config folder yet: both settings are in the file', async (t) => {
+  for (let round = 0; round < 6; round++) {
+    const dir = sandboxProject(t);
+    assert.ok(!fs.existsSync(path.join(dir, '.claude')), 'fixture: no config folder yet');
+    const [a, b] = await Promise.all([runAsync(dir, ['--language', 'en']), runAsync(dir, ['--journal.atomicityRetries', '3'])]);
+    assert.equal(a.status, 0, `round ${round}, first run: ${a.stderr}`);
+    assert.equal(b.status, 0, `round ${round}, second run: ${b.stderr}`);
+    const cfg = JSON.parse(fs.readFileSync(ownDirConfig(dir), 'utf8'));
+    assert.equal(cfg.language, 'en');
+    assert.equal(cfg.journal.atomicityRetries, 3);
+  }
+});
+
+test('two runs at once where the config is a legacy file: both settings are in the new file, and the backup holds the old one', async (t) => {
+  for (let round = 0; round < 6; round++) {
+    const dir = sandboxProject(t);
+    const legacy = path.join(dir, '.claude', '.coalhearth.json');
+    fs.mkdirSync(path.dirname(legacy), { recursive: true });
+    const old = Buffer.from('{"language":"fr"}\n');
+    fs.writeFileSync(legacy, old);
+    const [a, b] = await Promise.all([runAsync(dir, ['--language', 'en']), runAsync(dir, ['--journal.atomicityRetries', '3'])]);
+    assert.equal(a.status, 0, `round ${round}, first run: ${a.stderr}`);
+    assert.equal(b.status, 0, `round ${round}, second run: ${b.stderr}`);
+    const cfg = JSON.parse(fs.readFileSync(ownDirConfig(dir), 'utf8'));
+    assert.equal(cfg.language, 'en');
+    assert.equal(cfg.journal.atomicityRetries, 3);
+    assert.ok(fs.readFileSync(legacy + '.bak').equals(old), `round ${round}: the backup holds the old bytes`);
+    assert.ok(!fs.existsSync(legacy), `round ${round}: the legacy file was moved aside`);
+  }
+});
+
+test('a lock two minutes ahead is taken', (t) => {
+  const dir = sandboxProject(t);
+  fs.mkdirSync(path.dirname(ownDirConfig(dir)), { recursive: true });
+  fs.writeFileSync(ownDirConfig(dir) + '.lock', '999999.0123456789abcdef');
+  const ahead = new Date(Date.now() + 120000);
+  fs.utimesSync(ownDirConfig(dir) + '.lock', ahead, ahead);
+  const r = run(dir, ['--language', 'en']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(JSON.parse(fs.readFileSync(ownDirConfig(dir), 'utf8')).language, 'en');
+});
+
+test('a held lock names the lock file in its line', (t) => {
+  const dir = sandboxProject(t);
+  fs.mkdirSync(path.dirname(ownDirConfig(dir)), { recursive: true });
+  fs.writeFileSync(ownDirConfig(dir) + '.lock', '999999.0123456789abcdef');
+  const r = run(dir, ['--language', 'en']);
+  assert.equal(r.status, 1);
+  assert.ok(r.stderr.includes(ownDirConfig(dir) + '.lock'), `the line names the lock: ${r.stderr}`);
+});
+
+test('a refusal leaves no lock and no backup: an unknown flag on a malformed config', (t) => {
+  const dir = sandboxProject(t);
+  fs.mkdirSync(path.dirname(ownDirConfig(dir)), { recursive: true });
+  fs.writeFileSync(ownDirConfig(dir), '{ not json');
+  const r = run(dir, ['--no-such-flag', 'x']);
+  assert.equal(r.status, 1, r.stderr);
+  assert.ok(!fs.existsSync(ownDirConfig(dir) + '.bak'), 'no backup is written');
+  assert.ok(!fs.existsSync(ownDirConfig(dir) + '.lock'), 'no lock is left');
+});
+
+test('a refusal leaves no lock: a bad value', (t) => {
+  const dir = sandboxProject(t);
+  const r = run(dir, ['--journal.atomicityRetries', 'many']);
+  assert.equal(r.status, 1, r.stderr);
+  assert.ok(!fs.existsSync(path.join(dir, '.claude')), 'no config folder is made');
+});
+
+test('a config with a NUL byte in otherwise plain UTF-8 is refused: same bytes, no backup', (t) => {
+  const dir = sandboxProject(t);
+  fs.mkdirSync(path.dirname(ownDirConfig(dir)), { recursive: true });
+  const before = Buffer.from('{"language":"fr"}\u0000x'); // an odd length: a NUL in an even length reads as UTF-16 (the stated limit)
+  fs.writeFileSync(ownDirConfig(dir), before);
+  const r = run(dir, ['--language', 'en']);
+  assert.equal(r.status, 1, r.stderr);
+  assert.match(r.stderr, /is not UTF-8 text: it holds NUL bytes -- /);
+  assert.ok(fs.readFileSync(ownDirConfig(dir)).equals(before));
+  assert.ok(!fs.existsSync(ownDirConfig(dir) + '.bak'));
+});
+
+test('a UTF-16 config without a mark is refused and named as UTF-16', (t) => {
+  const dir = sandboxProject(t);
+  fs.mkdirSync(path.dirname(ownDirConfig(dir)), { recursive: true });
+  const before = Buffer.from('{}', 'utf16le');
+  fs.writeFileSync(ownDirConfig(dir), before);
+  const r = run(dir, ['--language', 'en']);
+  assert.equal(r.status, 1, r.stderr);
+  assert.match(r.stderr, /it looks like UTF-16/);
+  assert.ok(fs.readFileSync(ownDirConfig(dir)).equals(before));
+});
+
+test('a legacy config that is not UTF-8 is refused and stays where it is', (t) => {
+  const dir = sandboxProject(t);
+  const legacy = path.join(dir, '.claude', '.coalhearth.json');
+  fs.mkdirSync(path.dirname(legacy), { recursive: true });
+  const before = Buffer.from([0x7b, 0x22, 0xff, 0x7d]);
+  fs.writeFileSync(legacy, before);
+  const r = run(dir, ['--language', 'en']);
+  assert.equal(r.status, 1, r.stderr);
+  assert.ok(fs.readFileSync(legacy).equals(before), 'the legacy file is where it was');
+  assert.ok(!fs.existsSync(ownDirConfig(dir)), 'no new config is written');
+});
+
+test('--global through a link: the link is followed, and the file it leads to is written', (t) => {
+  const home = sandboxHome(t);
+  const target = path.join(home, 'real-global.json');
+  fs.writeFileSync(target, '{"language":"fr"}');
+  const claude = path.join(home, '.claude');
+  fs.mkdirSync(claude, { recursive: true });
+  try { fs.symlinkSync(target, path.join(claude, '.coalhearth.json')); } catch { t.skip('this box cannot make a file link'); return; }
+  const dir = sandboxProject(t);
+  const r = run(dir, ['--global', '--language', 'en'], { CLAUDE_CONFIG_DIR: claude });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(JSON.parse(fs.readFileSync(target, 'utf8')).language, 'en', 'the link is followed on purpose: the target is written');
+});
+
+test('a link at the config folder: refused, and nothing is made or removed where it leads', (t) => {
+  const dir = sandboxProject(t);
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'ch-configure-outside-'));
+  t.after(() => fs.rmSync(outside, { recursive: true, force: true }));
+  const elsewhere = path.join(outside, 'coalhearth.json.lock');
+  fs.writeFileSync(elsewhere, '999999.0123456789abcdef');
+  const old = new Date(Date.now() - 300000);
+  fs.utimesSync(elsewhere, old, old);
+  fs.mkdirSync(path.join(dir, '.claude'));
+  try { fs.symlinkSync(outside, path.join(dir, '.claude', 'coal'), 'junction'); } catch { t.skip('this box cannot make a folder link'); return; }
+  const r = run(dir, ['--language', 'en']);
+  assert.equal(r.status, 1, r.stderr);
+  assert.ok(fs.existsSync(elsewhere), 'the lock where the link leads is not removed');
+  assert.equal(fs.readFileSync(elsewhere, 'utf8'), '999999.0123456789abcdef', 'and it is not changed');
+  assert.deepEqual(fs.readdirSync(outside), ['coalhearth.json.lock'], 'nothing new is made where the link leads');
+});
+
+
+test('a run whose lock was taken over writes nothing, and leaves the other lock alone', (t) => {
+  const dir = sandboxProject(t);
+  fs.mkdirSync(path.dirname(ownDirConfig(dir)), { recursive: true });
+  const before = Buffer.from('{"language":"fr"}\n');
+  fs.writeFileSync(ownDirConfig(dir), before);
+  const preload = path.join(dir, 'take-over.cjs'); // the lock changes hands right after this run made it
+  fs.writeFileSync(preload, "const fs = require('node:fs'); const write = fs.writeFileSync; fs.writeFileSync = (f, d, o) => { write(f, d, o); if (String(f).endsWith('.lock')) write(f, 'another run'); };");
+  const r = run(dir, ['--language', 'en'], { NODE_OPTIONS: `--require "${preload.split(path.sep).join('/')}"` });
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stderr, /was taken over\. Nothing was written/);
+  assert.ok(fs.readFileSync(ownDirConfig(dir)).equals(before), 'the config is unchanged');
+  assert.equal(fs.readFileSync(ownDirConfig(dir) + '.lock', 'utf8'), 'another run');
+});
+
+// A pair of runs on a config that is already there keeps both settings and the old one
+test('two runs at once on a config that is there: both settings are added and the old one stays', async (t) => {
+  for (let round = 0; round < 6; round++) {
+    const dir = sandboxProject(t);
+    fs.mkdirSync(path.dirname(ownDirConfig(dir)), { recursive: true });
+    fs.writeFileSync(ownDirConfig(dir), '{"recovery":{"stashUnsavedChanges":false}}');
+    const [a, b] = await Promise.all([runAsync(dir, ['--language', 'en']), runAsync(dir, ['--journal.atomicityRetries', '3'])]);
+    assert.equal(a.status, 0, `round ${round}, first run: ${a.stderr}`);
+    assert.equal(b.status, 0, `round ${round}, second run: ${b.stderr}`);
+    const cfg = JSON.parse(fs.readFileSync(ownDirConfig(dir), 'utf8'));
+    assert.equal(cfg.language, 'en', `round ${round}: the first setting is missing`);
+    assert.equal(cfg.journal.atomicityRetries, 3, `round ${round}: the second setting is missing`);
+    assert.equal(cfg.recovery.stashUnsavedChanges, false, `round ${round}: the old setting is gone`);
+  }
+});
+
+// ---------------------------------------------------------------- what somebody else does to the file while a run is going
+// The preload acts once, when the run looks at its own lock again: after the config was read and before the first write.
+function runWhile(t, dir, args, act) {
+  const preload = path.join(sandboxHome(t), 'while.cjs');
+  fs.writeFileSync(preload, `const fs = require('node:fs'); const path = require('node:path'); const open = fs.openSync; let done = false;
+fs.openSync = (f, ...rest) => { if (!done && String(f).endsWith('.lock') && rest[0] !== 'wx') { done = true; (${act})(${JSON.stringify(dir)}); } return open(f, ...rest); };`);
+  return run(dir, args, { NODE_OPTIONS: `--require "${preload.split(path.sep).join('/')}"` });
+}
+function seed(dir, text) {
+  fs.mkdirSync(path.dirname(ownDirConfig(dir)), { recursive: true });
+  fs.writeFileSync(ownDirConfig(dir), text);
+}
+const CHANGED = /changed while this ran; re-run; nothing was written/;
+
+test('a config saved by an editor during a run is kept, and the run refuses', (t) => {
+  const dir = sandboxProject(t);
+  seed(dir, '{"language":"fr"}');
+  const r = runWhile(t, dir, ['--language', 'en'], "(d) => fs.writeFileSync(path.join(d, '.claude/coal/coalhearth.json'), '{\"language\":\"ja\"}')");
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stderr, CHANGED);
+  assert.equal(fs.readFileSync(ownDirConfig(dir), 'utf8'), '{"language":"ja"}');
+  assert.ok(!fs.existsSync(ownDirConfig(dir) + '.lock'), 'no lock is left');
+});
+
+test('a malformed config repaired during a run is kept, and no backup is made', (t) => {
+  const dir = sandboxProject(t);
+  seed(dir, '{ not json');
+  const r = runWhile(t, dir, ['--language', 'en'], "(d) => fs.writeFileSync(path.join(d, '.claude/coal/coalhearth.json'), '{\"language\":\"ja\"}')");
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stderr, CHANGED);
+  assert.equal(fs.readFileSync(ownDirConfig(dir), 'utf8'), '{"language":"ja"}');
+  assert.ok(!fs.existsSync(ownDirConfig(dir) + '.bak'), 'no backup is made');
+});
+
+test('a config that appears during a run is kept, and the run refuses', (t) => {
+  const dir = sandboxProject(t);
+  const r = runWhile(t, dir, ['--language', 'en'], "(d) => fs.writeFileSync(path.join(d, '.claude/coal/coalhearth.json'), '{\"language\":\"ja\"}')");
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stderr, CHANGED);
+  assert.equal(fs.readFileSync(ownDirConfig(dir), 'utf8'), '{"language":"ja"}');
+});
+
+test('a config removed during a run is not brought back', (t) => {
+  const dir = sandboxProject(t);
+  seed(dir, '{"language":"fr"}');
+  const r = runWhile(t, dir, ['--language', 'en'], "(d) => fs.unlinkSync(path.join(d, '.claude/coal/coalhearth.json'))");
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stderr, CHANGED);
+  assert.ok(!fs.existsSync(ownDirConfig(dir)));
+});
+
+test('a new config that appears while an old one is being moved is kept, and the old one stays', (t) => {
+  const dir = sandboxProject(t);
+  const legacy = path.join(dir, '.coalhearth.json');
+  fs.writeFileSync(legacy, '{"language":"fr"}');
+  const r = runWhile(t, dir, ['--language', 'en'], "(d) => fs.writeFileSync(path.join(d, '.claude/coal/coalhearth.json'), '{\"language\":\"ja\"}')");
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stderr, CHANGED);
+  assert.equal(fs.readFileSync(ownDirConfig(dir), 'utf8'), '{"language":"ja"}');
+  assert.equal(fs.readFileSync(legacy, 'utf8'), '{"language":"fr"}');
+});
+
+test('a run whose lock was taken over makes no backup of a malformed config', (t) => {
+  const dir = sandboxProject(t);
+  seed(dir, '{ not json');
+  const r = runWhile(t, dir, ['--language', 'en'], "(d) => fs.writeFileSync(path.join(d, '.claude/coal/coalhearth.json.lock'), 'another run')");
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stderr, /was taken over\. Nothing was written/);
+  assert.ok(!fs.existsSync(ownDirConfig(dir) + '.bak'), 'no backup is made');
+});
+
+test('a config cut short while it is read is not taken for the whole file', (t) => {
+  const dir = sandboxProject(t);
+  seed(dir, '{"language":"fr","recovery":{"stashUnsavedChanges":false}}');
+  const preload = path.join(sandboxHome(t), 'cut.cjs');
+  fs.writeFileSync(preload, `const fs = require('node:fs'); const stat = fs.fstatSync; let done = false;
+fs.fstatSync = (fd, o) => { const st = stat(fd, o); if (!done && Number(st.size) > 40) { done = true; fs.truncateSync(${JSON.stringify(ownDirConfig(dir))}, 9); } return st; };`);
+  const r = run(dir, ['--language', 'en'], { NODE_OPTIONS: `--require "${preload.split(path.sep).join('/')}"` });
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stderr, CHANGED);
+  assert.ok(!fs.existsSync(ownDirConfig(dir) + '.bak'), 'no backup is made of a part of the file');
+});
+
+for (const [what, earlier, said] of [['other bytes', 'EARLIER', true], ['the same bytes', '{ not json', false]]) {
+  test(`a malformed config beside a backup that holds ${what}: the line ${said ? 'says' : 'does not say'} an earlier backup was replaced`, (t) => {
+    const dir = sandboxProject(t);
+    seed(dir, '{ not json');
+    fs.writeFileSync(ownDirConfig(dir) + '.bak', earlier);
+    const r = run(dir, ['--language', 'en']);
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.equal(fs.readFileSync(ownDirConfig(dir) + '.bak', 'utf8'), '{ not json');
+    assert.equal(/\(replaced an earlier backup\)/.test(r.stderr), said, r.stderr);
+  });
+}
+
+test('a run that ends with exit 1 does not say it was successful', (t) => {
+  const dir = sandboxProject(t);
+  const legacy = path.join(dir, '.coalhearth.json');
+  fs.writeFileSync(legacy, '{"language":"fr"}');
+  fs.mkdirSync(legacy + '.bak'); // the old file cannot be moved onto a folder
+  const r = run(dir, ['--language', 'en']);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.doesNotMatch(r.stdout, /Successfully/);
+  assert.match(r.stdout, /Wrote the config to .*, but something above needs your attention \(this run ends with exit code 1\)/);
+});
+
+test('a folder at the config name is refused by name, and nothing is written', (t) => {
+  const dir = sandboxProject(t);
+  fs.mkdirSync(ownDirConfig(dir), { recursive: true });
+  const r = run(dir, ['--language', 'en']);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stderr, /is a folder, not a config file/);
+  assert.deepEqual(fs.readdirSync(path.dirname(ownDirConfig(dir))), ['coalhearth.json']);
+});
+
+test('a config that turns up in another agent folder while a run starts is the one that is written', (t) => {
+  const dir = sandboxProject(t);
+  const other = path.join(dir, '.agents', 'coal', 'coalhearth.json');
+  const preload = path.join(sandboxHome(t), 'turn-up.cjs');
+  fs.writeFileSync(preload, `const fs = require('node:fs'); const path = require('node:path'); const write = fs.writeFileSync; let done = false;
+fs.writeFileSync = (f, ...rest) => { write(f, ...rest); if (!done && String(f).endsWith('.lock')) { done = true; const o = ${JSON.stringify(other)}; fs.mkdirSync(path.dirname(o), { recursive: true }); write(o, '{"language":"fr","recovery":{"stashUnsavedChanges":false}}'); } };`);
+  const r = run(dir, ['--language', 'en'], { NODE_OPTIONS: `--require "${preload.split(path.sep).join('/')}"` });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.deepEqual(JSON.parse(fs.readFileSync(other, 'utf8')), { language: 'en', recovery: { stashUnsavedChanges: false } });
+  assert.ok(!fs.existsSync(ownDirConfig(dir)), 'no second config is made');
+});
