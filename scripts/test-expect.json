@@ -53,7 +53,7 @@
     "bin/session-start.test.js": 38,
     "bin/project-owner.test.js": 23,
     "bin/post-tool-use.test.js": 36,
-    "bin/user-prompt-submit.test.js": 13,
+    "bin/user-prompt-submit.test.js": 16,
     "bin/user-prompt-submit-identity.test.js": 9,
     "bin/ag-hooks.test.js": 41,
     "lib/temp-name.test.js": 4,

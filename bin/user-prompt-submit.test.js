@@ -238,3 +238,72 @@ for (const [label, hook] of [['bin', HOOK], ['plugin/bin', PLUGIN_UPS_HOOK]]) {
     }
   });
 }
+
+// A fan-out can resolve more spawns at once than one prompt shows. Every entry that is named is marked,
+// and only those: the rest wait for the next prompt, oldest first.
+const numbered = (count, same) => Array.from({ length: count }, (_, i) => {
+  const n = String(i + 1).padStart(2, '0');
+  return same
+    ? { description: 'same task', subagentType: 'x', status: 'completed', outcome: 'ok', spawnedAt: 't1' }
+    : { description: `task-${n}`, subagentType: 'x', status: 'completed', outcome: 'ok', spawnedAt: `t${n}` };
+});
+const surfacedFlags = (cwd) => JSON.parse(fs.readFileSync(journalOf(cwd), 'utf8')).inFlightAgents.map((a) => a.surfaced === true);
+
+test('twelve resolved spawns: the first prompt names 1 to 10 and says more come, the second names 11 and 12, the third is silent', () => {
+  const cwd = mkProject();
+  const home = mk();
+  try {
+    seedJournal(cwd, numbered(12, false));
+    const r1 = run(cwd, home);
+    assert.strictEqual(r1.status, 0);
+    for (let n = 1; n <= 10; n++) assert.ok(r1.stdout.includes(`task-${String(n).padStart(2, '0')}`), `task ${n} is named`);
+    assert.ok(!r1.stdout.includes('task-11') && !r1.stdout.includes('task-12'), 'tasks 11 and 12 wait for the next prompt');
+    assert.match(r1.stdout, /2 more/, 'the line counts what is left, and says when it comes');
+    assert.deepStrictEqual(surfacedFlags(cwd), [...Array(10).fill(true), false, false], 'exactly the ten named are marked');
+
+    const r2 = run(cwd, home);
+    assert.ok(r2.stdout.includes('task-11') && r2.stdout.includes('task-12'), 'the next prompt names the two left');
+    for (let n = 1; n <= 10; n++) assert.ok(!r2.stdout.includes(`task-${String(n).padStart(2, '0')}`), `task ${n} is not named again`);
+    assert.ok(surfacedFlags(cwd).every(Boolean), 'all twelve are marked after the second prompt');
+
+    const r3 = run(cwd, home);
+    assert.strictEqual(r3.stdout, '', 'the third prompt is silent');
+  } finally {
+    fs.rmSync(cwd, { recursive: true, force: true });
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('twelve resolved spawns with one description and one spawnedAt: the first prompt marks exactly ten, the second names two', () => {
+  const cwd = mkProject();
+  const home = mk();
+  try {
+    seedJournal(cwd, numbered(12, true));
+    const r1 = run(cwd, home);
+    assert.strictEqual(r1.status, 0);
+    assert.strictEqual((r1.stdout.match(/same task/g) || []).length, 10, 'ten lines name the task');
+    assert.strictEqual(surfacedFlags(cwd).filter(Boolean).length, 10, 'the mark is made for ten, not for all twelve');
+    const r2 = run(cwd, home);
+    assert.strictEqual((r2.stdout.match(/same task/g) || []).length, 2, 'the next prompt names the two left');
+    assert.strictEqual(surfacedFlags(cwd).filter(Boolean).length, 12);
+  } finally {
+    fs.rmSync(cwd, { recursive: true, force: true });
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('exactly ten resolved spawns: all named, no "more" line, the next prompt is silent', () => {
+  const cwd = mkProject();
+  const home = mk();
+  try {
+    seedJournal(cwd, numbered(10, false));
+    const r1 = run(cwd, home);
+    assert.strictEqual(r1.status, 0);
+    assert.ok(r1.stdout.includes('task-10'), 'the tenth is named');
+    assert.doesNotMatch(r1.stdout, /more/, 'no line says more come');
+    assert.strictEqual(run(cwd, home).stdout, '', 'the next prompt is silent');
+  } finally {
+    fs.rmSync(cwd, { recursive: true, force: true });
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
