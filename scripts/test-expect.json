@@ -13,7 +13,7 @@
     "scripts/lib/pointer-check.test.mjs": 59,
     "scripts/lib/jsonc-linear.test.mjs": 4,
     "scripts/lib/read-text.test.mjs": 40,
-    "scripts/lib/config-lock.test.mjs": 5,
+    "scripts/lib/config-lock.test.mjs": 10,
     "scripts/lib/jsonc.test.mjs": 4,
     "scripts/lib/git-env.test.mjs": 10,
     "scripts/git-env-pins.test.mjs": 7,

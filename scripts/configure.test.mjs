@@ -716,7 +716,10 @@ test('a held lock names the lock file in its line', (t) => {
   fs.writeFileSync(ownDirConfig(dir) + '.lock', '999999.0123456789abcdef');
   const r = run(dir, ['--language', 'en']);
   assert.equal(r.status, 1);
-  assert.ok(r.stderr.includes(ownDirConfig(dir) + '.lock'), `the line names the lock: ${r.stderr}`);
+  // The line prints the path the script resolved; the expected one is built the same way, from the native realpath of its folder.
+  const cfgNow = ownDirConfig(dir);
+  const lockShown = path.join(fs.realpathSync.native(path.dirname(cfgNow)), path.basename(cfgNow) + '.lock');
+  assert.ok(r.stderr.includes(lockShown), `the line names the lock: ${r.stderr}`);
 });
 
 test('a refusal leaves no lock and no backup: an unknown flag on a malformed config', (t) => {
@@ -808,7 +811,13 @@ test('a run whose lock was taken over writes nothing, and leaves the other lock 
   const before = Buffer.from('{"language":"fr"}\n');
   fs.writeFileSync(ownDirConfig(dir), before);
   const preload = path.join(dir, 'take-over.cjs'); // the lock changes hands right after this run made it
-  fs.writeFileSync(preload, "const fs = require('node:fs'); const write = fs.writeFileSync; fs.writeFileSync = (f, d, o) => { write(f, d, o); if (String(f).endsWith('.lock')) write(f, 'another run'); };");
+  fs.writeFileSync(preload, [
+    'const fs = require("node:fs");',
+    'const realOpen = fs.openSync; const realClose = fs.closeSync; const write = fs.writeFileSync;',
+    'const lockFds = new Map(); let done = false;',
+    'fs.openSync = (f, ...rest) => { const fd = realOpen(f, ...rest); if (String(f).endsWith(".lock")) lockFds.set(fd, String(f)); return fd; };',
+    'fs.closeSync = (fd) => { const f = lockFds.get(fd); realClose(fd); lockFds.delete(fd); if (f && !done) { done = true; write(f, "another run"); } };',
+  ].join(String.fromCharCode(10)));
   const r = run(dir, ['--language', 'en'], { NODE_OPTIONS: `--require "${preload.split(path.sep).join('/')}"` });
   assert.equal(r.status, 1, r.stdout + r.stderr);
   assert.match(r.stderr, /was taken over\. Nothing was written/);
@@ -951,8 +960,12 @@ test('a config that turns up in another agent folder while a run starts is the o
   const dir = sandboxProject(t);
   const other = path.join(dir, '.agents', 'coal', 'coalhearth.json');
   const preload = path.join(sandboxHome(t), 'turn-up.cjs');
-  fs.writeFileSync(preload, `const fs = require('node:fs'); const path = require('node:path'); const write = fs.writeFileSync; let done = false;
-fs.writeFileSync = (f, ...rest) => { write(f, ...rest); if (!done && String(f).endsWith('.lock')) { done = true; const o = ${JSON.stringify(other)}; fs.mkdirSync(path.dirname(o), { recursive: true }); write(o, '{"language":"fr","recovery":{"stashUnsavedChanges":false}}'); } };`);
+  const otherText = JSON.stringify({ language: 'fr', recovery: { stashUnsavedChanges: false } });
+  fs.writeFileSync(preload, [
+    'const fs = require("node:fs"); const path = require("node:path");',
+    'const realOpen = fs.openSync; const write = fs.writeFileSync; let done = false;',
+    'fs.openSync = (f, ...rest) => { const fd = realOpen(f, ...rest); if (!done && String(f).endsWith(".lock")) { done = true; const o = ' + JSON.stringify(other) + '; fs.mkdirSync(path.dirname(o), { recursive: true }); write(o, ' + JSON.stringify(otherText) + '); } return fd; };',
+  ].join(String.fromCharCode(10)));
   const r = run(dir, ['--language', 'en'], { NODE_OPTIONS: `--require "${preload.split(path.sep).join('/')}"` });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.deepEqual(JSON.parse(fs.readFileSync(other, 'utf8')), { language: 'en', recovery: { stashUnsavedChanges: false } });

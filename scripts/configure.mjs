@@ -372,7 +372,9 @@ function main() {
     if (!taken.lock) {
       removeMadeDirs();
       process.exitCode = 1;
-      console.error(taken.why === 'held'
+      console.error(taken.why === 'not ours'
+        ? `Error: ${lockTarget}.lock is not a lock file this command made. Nothing was written. Look at it, move it away if nothing needs it, and run this again.`
+        : taken.why === 'held'
         ? `Error: another run of this command is writing ${writePath} (its lock is ${lockTarget}.lock). Nothing was written. Wait for it to end and run this again; if no other run is going, the lock counts as dead one minute after it was made.`
         : `Error: could not make the lock file ${lockTarget}.lock (${taken.why}). Nothing was written.`);
       return;
@@ -381,7 +383,10 @@ function main() {
     readPath = isGlobal ? globalConfigPath() : projectConfigPath(process.cwd());
     readIsLegacy = !isGlobal && legacyPaths.includes(readPath);
     const again = isGlobal ? readPath : (readIsLegacy ? projectConfigCandidates(process.cwd())[0] : readPath);
-    if (again !== writePath) {
+    // The resolved target is compared as well, after the lock is taken: a link that now leads elsewhere means the lock covers the wrong file.
+    let nowTarget = lockTarget;
+    if (isGlobal) { try { nowTarget = resolveGlobalTarget(writePath); } catch { nowTarget = null; } }
+    if (again !== writePath || nowTarget !== lockTarget) {
       lock.release();
       lock = null;
       writePath = again;
@@ -434,7 +439,7 @@ function main() {
     // followed to a read-only file refuses before any .bak is written beside the link. A link that cannot be resolved refuses too, by name.
     let globalTarget = null;
     try {
-      if (isGlobal) globalTarget = resolveGlobalTarget(writePath);
+      if (isGlobal) globalTarget = lockTarget; // the target the lock covers, resolved once (lock step, after its recheck)
       refuseIfReadOnly(globalTarget !== null ? globalTarget : writePath);
     } catch (e) {
       if (!(e instanceof ReadOnlyRefused)) {
