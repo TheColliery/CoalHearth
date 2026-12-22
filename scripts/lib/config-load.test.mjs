@@ -1033,3 +1033,21 @@ test('the ESM twin: a journal above a .git no owner can be read for is named, wi
   assert.ok(lines.some((l) => /NOT READ: the journal in .* is not used, because its \.git could not be confirmed as yours/.test(l)), lines.join(' | '));
   assert.ok(lines.some((l) => l.includes('the journal in ' + outer + ' is not used')), lines.join(' | '));
 });
+
+// The ESM loader twins of the CJS cells in lib/load-config.test.js: a home that is empty, relative or throws is no home,
+// so there is no global config path at all.
+test('a relative home: there is no global config path', () => {
+  assert.strictEqual(twin.globalConfigPath('rel'), null);
+});
+test('an empty home: there is no global config path', () => {
+  assert.strictEqual(twin.globalConfigPath(''), null);
+});
+test('a throwing home folder: there is no global config path, and nothing throws', () => {
+  const real = os.homedir;
+  os.homedir = () => { throw new Error('no home folder'); };
+  try {
+    assert.strictEqual(twin.globalConfigPath(), null);
+  } finally {
+    os.homedir = real;
+  }
+});

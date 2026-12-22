@@ -7,10 +7,10 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const os = require('node:os');
 const { readRepoText, MAX_CONFIG_BYTES } = require('./repo-fs.js');
 const { physical, isInside, findMarkedRoot } = require('./project-root.js');
 const { oneLine } = require('./one-line.js');
+const { userHome, walkHome } = require('./user-home.js');
 const { findWorkspaceRoot, isProjectMarked } = require('./contained-dir.js');
 
 function stripJsonc(content) {
@@ -18,12 +18,15 @@ function stripJsonc(content) {
 }
 
 function claudeBaseDir(home) {
-  const c = process.env.CLAUDE_CONFIG_DIR;
-  return (c && c.split(',')[0].trim()) || path.join(home, '.claude');
+  const c = (process.env.CLAUDE_CONFIG_DIR || '').split(',')[0].trim();
+  if (path.isAbsolute(c)) return c;
+  const h = userHome(home);
+  return h && path.join(h, '.claude');
 }
 
 function globalConfigPath(home) {
-  return path.join(claudeBaseDir(home), '.coalhearth.json');
+  const base = claudeBaseDir(home);
+  return base && path.join(base, '.coalhearth.json');
 }
 
 // Root markers a project can be anchored by. `.git` + the legacy `.coalhearth.json`
@@ -71,13 +74,15 @@ const hasRootMarker = (dir) => ROOT_MARKERS.some((m) => isMarker(dir, m));
 // The project root (lib/project-root.js: inside home any root marker, outside home only .git; stops at home and the
 // volume root), or startDir as given when nothing marks one.
 function findProjectRoot(startDir, home) {
-  return findMarkedRoot(startDir, home, hasRootMarker) || startDir;
+  return findMarkedRoot(startDir, walkHome(home, startDir), hasRootMarker) || startDir;
 }
 
 // Outside home a config file no longer marks a project, so one in an ancestor (or in a start folder under an outer
 // .git) is no longer read. Say so once: the root the same walk would pick with the markers counted everywhere,
 // against the root picked now. SessionStart only.
 function notReadLine(cwd, home, root, canonicalPath) {
+  const known = userHome(home);
+  home = walkHome(home, cwd);
   const dir = physical(cwd);
   if (isInside(dir, physical(home))) return null;
   const old = findMarkedRoot(cwd, home, hasRootMarker, true);
@@ -90,7 +95,9 @@ function notReadLine(cwd, home, root, canonicalPath) {
   // A folder with a .git that the runner does not own is passed over: the notice says so rather than asking for git init.
   const gitAt = (dir) => fs.existsSync(path.join(dir, '.git'));
   // A home that is the top folder of a disk is no home (lib/project-root.js isInside), so the outside wording says why.
-  const outside = path.dirname(physical(home)) === physical(home)
+  const outside = !known
+    ? ' is not counted as inside your home folder, because no home folder is known'
+    : path.dirname(physical(home)) === physical(home)
     ? ' is not counted as inside your home folder, which is the top folder of the disk'
     : ' is outside your home folder';
   const line = moved
@@ -215,7 +222,7 @@ function isDirectory(p) {
 function configNotices(opts) {
   try {
     const cwd = (opts && opts.cwd) || process.cwd();
-    const home = (opts && opts.home) || os.homedir();
+    const home = userHome(opts ? opts.home : undefined);
     const ownDir = opts && opts.ownDir;
     const root = findProjectRoot(cwd, home);
     const { candidates, found } = resolveProjectConfig(cwd, home, ownDir);
@@ -229,7 +236,8 @@ function configNotices(opts) {
     // location to move to and a project path there would send the user to the wrong place.
     const unreadable = (p, reason, canon) => 'UNREADABLE: ' + p + ' exists but is not a readable config (' + reason + '); it was skipped \u2014 canonical = ' + (canon || canonical);
     const globalPath = globalConfigPath(home);
-    const globalRead = readConfigFile(globalPath);
+    if (!globalPath) lines.push('NO HOME: the home folder is not known (HOME, or USERPROFILE on Windows, is empty or is not a full path), so your global config and the update check are off in this session');
+    const globalRead = globalPath ? readConfigFile(globalPath) : { cfg: {}, reason: null };
     if (globalRead.reason) lines.push(unreadable(globalPath, globalRead.reason, globalPath));
     let foundReason = null;
     for (const c of candidates) {
@@ -244,7 +252,7 @@ function configNotices(opts) {
     // 08a: the winner is read, so a value it sets for a GLOBAL-ONLY key is named (the loader does not use it). Only the file the walk read; the global file never reports itself.
     if (found && !foundReason) {
       const j = readConfigFile(found, root).cfg.journal;
-      if (isGroup(j) && Object.prototype.hasOwnProperty.call(j, 'outputDirectory')) lines.push('IGNORED: ' + found + ' sets journal.outputDirectory, which only the global config (' + globalPath + ') may set; its value is not used');
+      if (isGroup(j) && Object.prototype.hasOwnProperty.call(j, 'outputDirectory')) lines.push('IGNORED: ' + found + ' sets journal.outputDirectory, which only the global config' + (globalPath ? ' (' + globalPath + ')' : '') + ' may set; its value is not used');
     }
     const known = new Set(candidates.map((c) => path.resolve(c)));
     for (const d of ['', ...AGENT_DIR_ORDER]) {
@@ -379,9 +387,10 @@ function readJsonc(file, root) {
  */
 function loadConfig(opts) {
   const cwd = (opts && opts.cwd) || process.cwd();
-  const home = (opts && opts.home) || os.homedir();
+  const home = userHome(opts ? opts.home : undefined);
   const ownDir = opts && opts.ownDir;
-  const global = readJsonc(globalConfigPath(home));
+  const globalPath = globalConfigPath(home);
+  const global = globalPath ? readJsonc(globalPath) : {};
   const project = readJsonc(projectConfigPath(cwd, home, ownDir), findProjectRoot(cwd, home));
   const merged = {};
   // AL-2 added a top-level SCALAR key (`language`) alongside the existing nested groups

@@ -320,6 +320,11 @@ function main() {
     console.error(`Error: --${projectOnlyRefused} can only be set in the GLOBAL config: a project config's value is ignored (a cloned repo must not choose where the hooks write). Run it with --global to write the global config. Nothing was written.`);
     return;
   }
+  if (isGlobal && !globalConfigPath()) {
+    process.exitCode = 1;
+    console.error('Error: --global needs your home folder, and it is not known: HOME (USERPROFILE on Windows) is empty or is not a full path. Set it and run this again. Nothing was written.');
+    return;
+  }
   const projectRoot = findProjectRoot(process.cwd());
   const legacyPaths = [path.join(projectRoot, '.claude', '.coalhearth.json'), path.join(projectRoot, '.coalhearth.json')];
   let readPath = isGlobal ? globalConfigPath() : projectConfigPath(process.cwd());

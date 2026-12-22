@@ -193,3 +193,18 @@ test('a global config link to a file that does not exist yet creates that file a
   assert.ok(fs.lstatSync(globalFile(home)).isSymbolicLink(), 'the link is still a link');
   assert.equal(JSON.parse(fs.readFileSync(target, 'utf8')).update.updateMode, 'remind', 'the created target holds the new bytes');
 });
+
+// A relative home is no home: --global refuses at once, with one line, and writes nothing.
+test('configure --global with a relative home: one line, exit 1, nothing written', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'coalhearth-cfg-norelhome-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(dir, '.git'));
+  const env = {};
+  for (const [k, v] of Object.entries(process.env)) if (!SANDBOXED_KEYS.includes(k.toUpperCase()) && !/^GIT_/i.test(k)) env[k] = v;
+  for (const k of SANDBOXED_KEYS) env[k] = 'relhome';
+  env.CLAUDE_CONFIG_DIR = '';
+  const r = spawnSync(process.execPath, [script, '--global', '--update.updateMode', 'remind'], { cwd: dir, encoding: 'utf8', timeout: 60000, env });
+  assert.strictEqual(r.status, 1, 'exit 1');
+  assert.match(r.stderr || '', /--global needs your home folder, and it is not known/, 'the refusal line');
+  assert.strictEqual(fs.existsSync(path.join(dir, 'relhome')), false, 'nothing was written');
+});

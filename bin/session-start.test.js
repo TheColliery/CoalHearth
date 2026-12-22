@@ -761,3 +761,19 @@ for (const [label, dir] of [['bin', __dirname], ['plugin/bin', path.join(__dirna
     assert.match(boot(elsewhere.cwd, home, cwd).stdout, /Session ID: named-project/);
   });
 }
+
+// A home folder that is not a full path is treated as no home folder: the session start says so once, and writes no update stamp.
+const RELATIVE_HOME = 'relhome';
+test('a relative home folder: the session start says that no home folder is known, and writes no update stamp', (t) => {
+  const cwd = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'coalhearth-ss-relhome-')));
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(cwd, '.git'));
+  const r = spawnSync(process.execPath, [HOOK], {
+    cwd,
+    env: { ...process.env, HOME: RELATIVE_HOME, USERPROFILE: RELATIVE_HOME, TEMP: cwd, TMP: cwd, TMPDIR: cwd, CLAUDE_CONFIG_DIR: '' },
+    encoding: 'utf8',
+  });
+  assert.strictEqual(r.status, 0, 'exit 0');
+  assert.match(r.stdout, /\[CoalHearth\] NO HOME: the home folder is not known/, 'the one line that says no home');
+  assert.strictEqual(fs.existsSync(path.join(cwd, RELATIVE_HOME)), false, 'no update stamp is written');
+});
