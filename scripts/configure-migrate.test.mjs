@@ -298,3 +298,20 @@ test('F-b (bounce): an earlier .bak and a change in the window: the warning says
   assert.equal(linesWith(out, 'differs from').length, 1, out);
   assert.equal(linesWith(out, '(replaced an earlier backup)').length, 1, 'the warning names the replacement:\n' + out);
 });
+
+
+// With an empty home or a relative one, the old config is moved aside whole and git's answer is clean.
+for (const given of ['', 'relhome']) {
+  test(`with the home folder given as '${given}', the old config is moved aside whole and git's answer is clean`, (t) => {
+    const dir = project(t);
+    fs.writeFileSync(path.join(dir, '.coalhearth.json'), LEGACY_TEXT);
+    const git = (...args) => spawnSync('git', args, { cwd: dir, encoding: 'utf8', timeout: 30000, env: gitEnv() });
+    if (git('init', '-q').status !== 0) return t.skip('git is not available here');
+    assert.equal(git('add', '.coalhearth.json').status, 0, 'the old config is tracked');
+    const env = sandboxEnv(dir, { HOME: given, USERPROFILE: given, CLAUDE_CONFIG_DIR: '' });
+    const r = spawnSync(process.execPath, [script, '--language', 'auto'], { cwd: dir, encoding: 'utf8', timeout: 60000, env });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.doesNotMatch(r.stdout, /could not be asked/, 'git gave an answer');
+    assert.equal(fs.readFileSync(path.join(dir, '.coalhearth.json.bak'), 'utf8'), LEGACY_TEXT, 'the old config is moved aside whole');
+  });
+}

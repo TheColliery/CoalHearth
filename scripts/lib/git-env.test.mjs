@@ -143,3 +143,82 @@ test('incident: with gitEnv() applied the SAME ambient poisoning is contained --
     assert.ok(configBefore.equals(fs.readFileSync(path.join(poisonedRepo, '.git', 'config'))), 'the poisoned repo config is byte-unchanged');
   });
 });
+
+// A home that is not an absolute path is not handed to a child. The rows ask a real child what it got: Node on Windows fills some names in
+// again when they are missing, so the object alone does not tell.
+const HOME_KEYS = ['HOME', 'USERPROFILE', 'XDG_CONFIG_HOME', 'APPDATA', 'HOMEDRIVE', 'HOMEPATH'];
+const NO_HOME = { HOME: '', USERPROFILE: '', XDG_CONFIG_HOME: '', APPDATA: '', HOMEDRIVE: '', HOMEPATH: '' };
+const ABS_HOME = path.resolve(os.tmpdir());
+function childSees(env) {
+  const script = `console.log(JSON.stringify(Object.fromEntries(Object.entries(process.env).filter(([k]) => ${JSON.stringify(HOME_KEYS)}.includes(k.toUpperCase())))))`;
+  const r = spawnSync(process.execPath, ['-e', script], { encoding: 'utf8', timeout: 30000, env });
+  assert.equal(r.status, 0, r.stderr);
+  return JSON.parse(r.stdout);
+}
+const valueOf = (seen, name) => Object.entries(seen).filter(([k, v]) => k.toUpperCase() === name && v).map(([, v]) => v);
+// One name, in the given spelling, and no other home. Windows keeps the first spelling of a name, so the usual one is taken away first.
+const seenWith = (name, spelled, value) => withEnv({ ...NO_HOME, [spelled]: '' }, () => {
+  delete process.env[name];
+  process.env[spelled] = value;
+  return valueOf(childSees(gitEnv()), name);
+});
+const mixed = (name) => name[0] + name.slice(1).toLowerCase();
+
+for (const name of ['HOME', 'USERPROFILE', 'XDG_CONFIG_HOME', 'APPDATA']) {
+  for (const spelled of [name, mixed(name)]) {
+    test(`a home that is not an absolute path is not handed to a child: ${spelled}`, () => {
+      for (const value of ['', 'relhome', '.', '~']) {
+        assert.deepEqual(seenWith(name, spelled, value), [], `${spelled}=${JSON.stringify(value)}`);
+      }
+    });
+    test(`an absolute home is handed to a child as it is: ${spelled}`, () => {
+      assert.deepEqual(seenWith(name, spelled, ABS_HOME), [ABS_HOME]);
+    });
+  }
+}
+
+// A home drive and a home path count only together, as one absolute path. A drive letter makes one on Windows only.
+for (const { label, drive, dir, kept } of [
+  { label: 'the two make an absolute path', drive: 'C:', dir: '\\Users\\someone', kept: process.platform === 'win32' },
+  { label: 'a drive alone', drive: 'C:', dir: '', kept: false },
+  { label: 'a path alone', drive: '', dir: '\\Users\\someone', kept: false },
+  { label: 'a drive and a relative path', drive: 'C:', dir: 'relhome', kept: false },
+]) {
+  test(`a home drive and a home path are handed on only as one absolute path: ${label}`, () => {
+    const seen = withEnv({ ...NO_HOME, HOMEDRIVE: drive, HOMEPATH: dir }, () => childSees(gitEnv()));
+    assert.deepEqual([...valueOf(seen, 'HOMEDRIVE'), ...valueOf(seen, 'HOMEPATH')], kept ? [drive, dir] : []);
+  });
+}
+
+test('the environment of the process itself keeps its home names', () => {
+  const odd = { ...NO_HOME, HOME: 'relhome', USERPROFILE: 'relhome', HOMEPATH: 'relhome' };
+  withEnv(odd, () => {
+    gitEnv();
+    for (const [name, value] of Object.entries(odd)) assert.equal(process.env[name], value, name);
+  });
+});
+
+// The same two answers from a real git.
+// The environment as it is, without its empty names.
+const asItIs = () => Object.fromEntries(Object.entries(process.env).filter(([, v]) => v !== ''));
+function readName(planted, cwd, env) {
+  return withEnv({ ...NO_HOME, ...planted }, () => spawnSync('git', ['config', '--global', '--get', 'user.name'], { cwd, encoding: 'utf8', timeout: 30000, env: env() }));
+}
+for (const planted of [{ HOME: 'relhome' }, { USERPROFILE: 'relhome' }, { HOMEPATH: 'relhome' }, { HOME: 'relhome', USERPROFILE: 'relhome' }]) {
+  test(`a home that is not an absolute path is not handed to a child: a real git answers without it (${Object.keys(planted).join(', ')})`, (t) => {
+    const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'git-env-home-')));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    fs.mkdirSync(path.join(root, 'relhome'));
+    fs.writeFileSync(path.join(root, 'relhome', '.gitconfig'), '[user]\n\tname = FROMHOME\n');
+    if (readName(planted, root, asItIs).stdout?.trim() !== 'FROMHOME') return t.skip('this git does not look there on this system');
+    assert.notEqual(readName(planted, root, gitEnv).stdout.trim(), 'FROMHOME');
+  });
+}
+test('an absolute home is handed to a child: git reads the settings in it', (t) => {
+  const home = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'git-env-abs-')));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(home, '.gitconfig'), '[user]\n\tname = FROMHOME\n');
+  const r = readName({ HOME: home, USERPROFILE: home }, home, gitEnv);
+  if (r.error) return t.skip('git is not available here');
+  assert.equal(r.stdout.trim(), 'FROMHOME');
+});

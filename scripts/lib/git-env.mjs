@@ -21,9 +21,24 @@
 // Zero-dep, node builtins only, never mutates process.env. Named `gitEnv` to match CoalTipple's
 // `git-env.mjs` (same body); this room ALSO uses it for read-only gate spawns, which is why it
 // lives in scripts/lib/ next to the gate and not beside a test.
+import path from 'node:path';
+
+// A home that is not an absolute path is not handed to a child. Node on Windows fills USERPROFILE, HOMEDRIVE and HOMEPATH in again
+// when they are missing, so these three are handed on empty; the others are left out.
+const LEFT_OUT = ['HOME', 'XDG_CONFIG_HOME', 'APPDATA'];
+const PAIR = ['HOMEDRIVE', 'HOMEPATH'];
+const keysOf = (env, names) => Object.keys(env).filter((k) => names.includes(k.toUpperCase()));
+function settleHome(env) {
+  for (const key of keysOf(env, LEFT_OUT)) if (!path.isAbsolute(env[key])) delete env[key];
+  for (const key of keysOf(env, ['USERPROFILE'])) if (!path.isAbsolute(env[key])) env[key] = '';
+  const pair = PAIR.map((name) => env[keysOf(env, [name])[0]]);
+  if (!pair[0] || !path.isAbsolute(pair.join(''))) for (const key of keysOf(env, PAIR)) env[key] = '';
+  return env;
+}
+
 export function gitEnv(ceilingDir) {
   const ambientCeiling = process.env.GIT_CEILING_DIRECTORIES;
-  const env = { ...process.env };
+  const env = settleHome({ ...process.env });
   for (const key of Object.keys(env)) {
     if (/^git_/i.test(key)) delete env[key]; // case-insensitive: a Windows env is, and git reads it that way
   }
