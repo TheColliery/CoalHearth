@@ -149,9 +149,10 @@ test('incident: with gitEnv() applied the SAME ambient poisoning is contained --
 const HOME_KEYS = ['HOME', 'USERPROFILE', 'XDG_CONFIG_HOME', 'APPDATA', 'HOMEDRIVE', 'HOMEPATH'];
 const NO_HOME = { HOME: '', USERPROFILE: '', XDG_CONFIG_HOME: '', APPDATA: '', HOMEDRIVE: '', HOMEPATH: '' };
 const ABS_HOME = path.resolve(os.tmpdir());
+// The child's script is a constant; the names it reports come in as arguments after it.
+const CHILD_SEES_SCRIPT = 'const names = process.argv.slice(1); console.log(JSON.stringify(Object.fromEntries(Object.entries(process.env).filter(([k]) => names.includes(k.toUpperCase())))))';
 function childSees(env) {
-  const script = `console.log(JSON.stringify(Object.fromEntries(Object.entries(process.env).filter(([k]) => ${JSON.stringify(HOME_KEYS)}.includes(k.toUpperCase())))))`;
-  const r = spawnSync(process.execPath, ['-e', script], { encoding: 'utf8', timeout: 30000, env });
+  const r = spawnSync(process.execPath, ['-e', CHILD_SEES_SCRIPT, ...HOME_KEYS], { encoding: 'utf8', timeout: 30000, env });
   assert.equal(r.status, 0, r.stderr);
   return JSON.parse(r.stdout);
 }

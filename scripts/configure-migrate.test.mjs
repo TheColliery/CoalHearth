@@ -301,12 +301,34 @@ test('F-b (bounce): an earlier .bak and a change in the window: the warning says
 });
 
 
+// A made-up absolute home whose global git config ignores the legacy file: the rule a developer's own home may carry.
+function ruleHome(t) {
+  const home = project(t);
+  fs.writeFileSync(path.join(home, 'ignored.txt'), '.coalhearth.json\n');
+  fs.writeFileSync(path.join(home, '.gitconfig'), '[core]\n\texcludesFile = ' + path.join(home, 'ignored.txt').replace(/\\/g, '/') + '\n');
+  return home;
+}
+// Points HOME and USERPROFILE at `home` for this test only; restored after it.
+function useHome(t, home) {
+  const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+  process.env.HOME = home;
+  process.env.USERPROFILE = home;
+  t.after(() => {
+    for (const k of ['HOME', 'USERPROFILE']) {
+      if (saved[k] === undefined) delete process.env[k];
+      else process.env[k] = saved[k];
+    }
+  });
+}
+
 // With an empty home or a relative one, the old config is moved aside whole and git's answer is clean.
 for (const given of ['', 'relhome']) {
   test(`with the home folder given as '${given}', the old config is moved aside whole and git's answer is clean`, (t) => {
     const dir = project(t);
+    useHome(t, ruleHome(t)); // the developer's home carries a rule that ignores the legacy file
     fs.writeFileSync(path.join(dir, '.coalhearth.json'), LEGACY_TEXT);
-    const git = (...args) => spawnSync('git', args, { cwd: dir, encoding: 'utf8', timeout: 30000, env: gitEnv() });
+    // The git calls that set the fixture up use the test's own home, the sandbox the child gets: the developer's home stays out of them.
+    const git = (...args) => spawnSync('git', args, { cwd: dir, encoding: 'utf8', timeout: 30000, env: { ...gitEnv(dir), HOME: dir, USERPROFILE: dir, XDG_CONFIG_HOME: dir, APPDATA: dir } });
     if (git('init', '-q').status !== 0) return t.skip('git is not available here');
     assert.equal(git('add', '.coalhearth.json').status, 0, 'the old config is tracked');
     const env = sandboxEnv(dir, { HOME: given, USERPROFILE: given, CLAUDE_CONFIG_DIR: '' });
