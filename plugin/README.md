@@ -19,7 +19,7 @@ A folder without a `.git` directory needs a project marker before the journal is
 |---|---|---|
 | SessionStart | `bin/session-start.js` | Reads the journal. If the previous session was left in progress, it prints the recovery block on the session-start context channel and marks the journal `resumed`, so the same block is not repeated on every start. It also prints a one-line update nudge when a check is due, and removes an older update stamp left by an earlier version. |
 | PostToolUse | `bin/post-tool-use.js` | Adds the step it observes to the journal: the goal and checklist when it can read them, the names of files touched by `Write`, `Edit`, `MultiEdit` and `NotebookEdit`, and the spawn and status of a subagent call (`Agent`, `Task`, `Workflow`). It writes the journal and prints nothing. |
-| UserPromptSubmit | `bin/user-prompt-submit.js` | Reads the journal. When a subagent's call has resolved since the last prompt and that status has not been shown, it prints one note with the subagent's description, its self-reported status and a 300-character outcome snippet, then marks it shown. Most prompts print nothing. |
+| UserPromptSubmit | `bin/user-prompt-submit.js` | Reads the journal. When a subagent's call has resolved since the last prompt and that status has not been shown, it prints one note, for up to ten subagents at a prompt, with each one's description, its self-reported status and its outcome cut to 200 characters, then marks those shown. Most prompts print nothing. |
 
 The Antigravity adapters ship in the same folder, wired by the root `hooks.json`: `bin/ag-pre-invocation.js` runs the resume on the first `PreInvocation`, and `bin/ag-post-tool-use.js` journals each `PostToolUse`.
 

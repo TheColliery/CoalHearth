@@ -11,6 +11,10 @@ function sandbox(t) {
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   return path.join(dir, 'coalhearth.json');
 }
+// A folder link needs no privilege on Windows, but a volume may still refuse one: then the cell skips and says so.
+function linkFolder(t, target, link) {
+  try { fs.symlinkSync(target, link, 'junction'); return true; } catch (e) { t.skip(`this volume cannot make a folder link (${e.code})`); return false; }
+}
 
 test('a lock is taken, and released by its own holder, leaving no file', (t) => {
   const target = sandbox(t);
@@ -129,4 +133,53 @@ test('a dead lock swapped for a fresh one between the look and the read is kept'
   }
   assert.equal(taken.why, 'held');
   assert.equal(fs.readFileSync(file, 'utf8'), '888888.fedcba9876543210');
+});
+
+test('a file longer than any lock text is kept, whatever its age, and the take says why', (t) => {
+  for (const seconds of [0, 120]) {
+    const target = sandbox(t);
+    fs.writeFileSync(target + '.lock', 'x'.repeat(65));
+    const then = new Date(Date.now() - seconds * 1000);
+    fs.utimesSync(target + '.lock', then, then);
+    assert.equal(takeConfigLock(target, { waitMs: 0 }).why, 'not ours');
+    assert.equal(fs.readFileSync(target + '.lock', 'utf8').length, 65, 'the file is left as it was');
+  }
+});
+
+test('a link at the lock name that leads nowhere is refused and kept', (t) => {
+  const target = sandbox(t);
+  if (!linkFolder(t, path.join(path.dirname(target), 'not-there'), target + '.lock')) return;
+  const taken = takeConfigLock(target, { waitMs: 0 });
+  assert.equal(taken.lock, undefined);
+  assert.ok(fs.lstatSync(target + '.lock').isSymbolicLink(), 'the link is left as it was');
+});
+
+test('a lock whose close reports a failed write is removed, and the code is returned', (t) => {
+  const target = sandbox(t);
+  const realClose = fs.closeSync;
+  let failed = false;
+  fs.closeSync = (fd) => { realClose(fd); if (!failed) { failed = true; throw Object.assign(new Error('quota'), { code: 'EDQUOT' }); } };
+  let taken;
+  try {
+    taken = takeConfigLock(target, { waitMs: 0 });
+  } finally {
+    fs.closeSync = realClose;
+  }
+  assert.equal(taken.why, 'EDQUOT');
+  assert.ok(!fs.existsSync(target + '.lock'), 'no lock file is left');
+});
+
+test('a lock text written in parts is written whole', (t) => {
+  const target = sandbox(t);
+  const realWrite = fs.writeSync;
+  fs.writeSync = (fd, text) => realWrite(fd, text.slice(0, 5));
+  let taken;
+  try {
+    taken = takeConfigLock(target, { waitMs: 0 });
+  } finally {
+    fs.writeSync = realWrite;
+  }
+  assert.equal(taken.lock.held(), true);
+  taken.lock.release();
+  assert.ok(!fs.existsSync(target + '.lock'), 'released, and no lock file is left');
 });

@@ -108,17 +108,16 @@ function presence(p) {
   }
 }
 // The global config is the user's own home file, and a link to it is followed on purpose. An existing target resolves by realpath.
-// A dangling link, or an absent file, resolves to where the write lands today: the link's own target, or the path itself.
-function resolveGlobalTarget(p) {
+// What is not there yet resolves to the place it will be made in: every folder above it resolved, and a link to nothing followed to where it leads.
+function resolveGlobalTarget(p, hops = 0) {
   try { return fs.realpathSync.native(p); } catch (e) { if (!e || e.code !== 'ENOENT') throw e; }
-  let cur = p;
-  for (let hops = 0; hops < 40; hops++) {
-    let st;
-    try { st = fs.lstatSync(cur); } catch { return cur; } // nothing at cur: the write creates it here
-    if (!st.isSymbolicLink()) return cur;
-    cur = path.resolve(path.dirname(cur), fs.readlinkSync(cur));
-  }
-  throw new Error(`too many links to resolve ${p}`);
+  if (hops > 40) throw new Error(`too many links to resolve ${p}`);
+  const parent = path.dirname(p);
+  if (parent === p) return p;
+  const here = path.join(resolveGlobalTarget(parent, hops), path.basename(p));
+  let to;
+  try { to = fs.readlinkSync(here); } catch { return here; } // not a link: nothing is there, and the write creates it here
+  return resolveGlobalTarget(path.resolve(path.dirname(here), to), hops + 1);
 }
 // The mode of the file a rename is about to replace, or null when there is none yet. The replacement takes these bits (writeRepoFile).
 function existingMode(p) {
@@ -417,7 +416,8 @@ function main() {
     // read) is a loud refusal -- never "absent", which would overwrite the one copy of a file the user wrote. The
     // global layer keeps following links (a dotfile manager's symlink is legitimate there) but is still bounded.
     const readRoot = isGlobal ? null : projectRoot;
-    const got = readRepoBytesWithIdentity(readPath, readRoot, MAX_CONFIG_BYTES);
+    const readFrom = isGlobal ? lockTarget : readPath; // the file the lock covers, also when a link is turned during the run
+    const got = readRepoBytesWithIdentity(readFrom, readRoot, MAX_CONFIG_BYTES);
     let rawConfig = null;
     let rawBytes = null;
     if (got.bytes !== null) {
@@ -498,7 +498,7 @@ function main() {
       const now = readRepoBytesWithIdentity(p, readRoot, MAX_CONFIG_BYTES);
       return bytes === null ? now.why === 'absent' : now.bytes !== null && now.bytes.equals(bytes);
     };
-    const moved = !same(readPath, rawBytes) ? readPath : (writePath !== readPath && !same(writePath, null) ? writePath : null);
+    const moved = !same(readFrom, rawBytes) ? readPath : (writePath !== readPath && !same(writePath, null) ? writePath : null);
     if (moved !== null) {
       process.exitCode = 1;
       sayChanged(moved);
@@ -506,10 +506,10 @@ function main() {
     }
     // A legacy file is not copied here: the migration below moves it aside, these bytes included, and warns just before that move.
     if (malformed !== null && !readIsLegacy) {
-      const bak = readPath + '.bak';
+      const bak = readFrom + '.bak'; // beside the file that is rewritten: with --global, the file the link leads to
       try {
         const replaced = presence(bak) === 'present' && !same(bak, rawBytes) ? ' (replaced an earlier backup)' : '';
-        writeRepoFile(bak, rawBytes, readRoot); // the bytes already read: never copyFileSync, which follows a link planted at the .bak
+        writeRepoFile(bak, rawBytes, readRoot, existingMode(readFrom)); // the bytes already read: never copyFileSync, which follows a link planted at the .bak; the backup keeps the permissions of the file it copies
         console.warn(`Warning: existing config ${malformed} \u2014 backed it up to ${bak}${replaced} and rebuilding.`);
       } catch (bakErr) {
         // A read-only backup is refused by name, and nothing was written (the config itself is not written past this point).
@@ -532,7 +532,9 @@ function main() {
         // passed, so there is no containment check: the global file is the user's own, wherever its link points.
         writeRepoFile(globalTarget, out, null, existingMode(globalTarget)); // the replacement keeps the mode of the file it replaces (r29sm)
       } else {
-        writeRepoFile(writePath, out, projectRoot); // CWK-137: realpath-and-contain, then a temp replaced into place
+        // The config keeps the permissions of the file it rewrites; a move from the old name adds owner-write, so a read-only old config does not make the new one read-only.
+        const mode = existingMode(readFrom);
+        writeRepoFile(writePath, out, projectRoot, mode === null ? null : mode | 0o200); // CWK-137: realpath-and-contain, then a temp replaced into place
       }
       wroteAny = true;
       // BB-533: the legacy file is moved aside once the new home is written. The git probe runs before the move and only chooses the

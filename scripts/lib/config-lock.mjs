@@ -39,6 +39,7 @@ export function takeConfigLock(target, { waitMs = WAIT_MS } = {}) {
         // The text and the age come from ONE read of the file, so a lock another run takes between the look and this read cannot pass as dead.
         const got = readRepoBytesWithIdentity(file, null, TEXT_MAX_BYTES);
         if (got.why === 'absent') continue; // it went away between the look and the read: go round again
+        if (got.why === 'too-large') return { why: 'not ours' }; // longer than any lock text this script writes
         if (got.identity && Math.abs(Date.now() - got.identity.mtimeMs) > DEAD_MS) {
           if (!isOwnLockBytes(got.bytes)) return { why: 'not ours' };
           // Two runs that find the same dead lock in the same instant can both take it; the look at the lock just before the write catches all but a moment of that.
@@ -50,13 +51,13 @@ export function takeConfigLock(target, { waitMs = WAIT_MS } = {}) {
       continue;
     }
     try {
-      fs.writeSync(fd, token);
+      for (let at = 0; at < token.length;) at += fs.writeSync(fd, token.slice(at)); // one call may write only a part
+      fs.closeSync(fd); // some disks report a failed write only here
     } catch (e) {
       try { fs.closeSync(fd); } catch { /* closed already */ }
-      try { fs.rmSync(file, { force: true }); } catch { /* nothing more to remove */ }
+      try { if (fs.lstatSync(file).isFile()) fs.rmSync(file, { force: true }); } catch { /* nothing more to remove */ }
       return { why: (e && e.code) || 'error' };
     }
-    fs.closeSync(fd);
     break;
   }
   // The work under the lock is synchronous, so a handler never runs inside it: it only keeps a signal from ending the run with the lock left behind.

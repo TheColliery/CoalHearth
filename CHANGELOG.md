@@ -2,6 +2,27 @@
 
 All notable changes to CoalHearth are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow SemVer (the canonical version lives in `.claude-plugin/plugin.json`).
 
+## [2.9.5] - 2026-12-23
+
+Every resolved subagent is named, and configure runs take turns
+
+The plugin dist changes in `bin/session-start.js`, `bin/user-prompt-submit.js`, `lib/contained-dir.js`, `lib/handoff-journal.js`, `lib/journal-step.js`, `lib/load-config.js`, `lib/read-text.cjs` (new), `lib/resume-engine.js`, `lib/state-snapshot.js` and `lib/user-home.js` (new), and in the plugin's README and manifests (`.claude-plugin/plugin.json`, `plugin.json`). There is no `### Added` entry, so this is a PATCH release.
+
+### Fixed
+- **The subagent nudge names every resolved subagent, ten at a prompt.** A prompt names up to ten, oldest first, and says how many are waiting. The rest are named at the following prompts, and each one is marked as shown when it is named. — test: `bin/user-prompt-submit.test.js`
+- **Two `configure.mjs` runs at the same time keep both settings.** A run reads and writes the config while it holds a lock file beside it. A second run waits up to five seconds; if the lock is still held, it says so, writes nothing and exits 1. A file at the lock's name that this command did not make is left as it is, and the run names it. — test: `scripts/configure.test.mjs`, `scripts/lib/config-lock.test.mjs`
+- **`configure.mjs` reads the config once more just before it writes.** If another program saved, removed or added the file in the meantime, the run says so, writes nothing and exits 1. — test: `scripts/configure.test.mjs`
+- **`configure.mjs` refuses a config that is not UTF-8 text, or that holds a NUL byte, and leaves it exactly as it is.** It names what it found, writes nothing, makes no backup and exits 1. Save the file as UTF-8 and run the command again. A UTF-8 file that starts with a byte-order mark is accepted. — test: `scripts/configure.test.mjs`
+- **`configure.mjs` checks every option before it reads or writes a file, and says more about what it did.** A folder at the config's name is refused by its path. The warning about a malformed config says when the new backup replaced an earlier one. With `--global`, a link in the folders above the config is followed to where it leads, and the backup stands beside the config itself. When a run writes the config and still ends with exit code 1, the line that names the written file says that something above it needs your attention. — test: `scripts/configure.test.mjs`, `scripts/configure-global.test.mjs`
+- **`configure.mjs` keeps the permissions of the config it rewrites, and gives its backup the same.** On Linux and macOS a config that only you can read stays that way. — test: `scripts/configure-readonly.test.mjs`
+- **In `update.updateMode` and `recovery.autoInjectPrompt`, a word is read without the spaces around it and in any case.** In `recovery.autoInjectPrompt`, `true` or `false` in quotes counts as the plain value. — test: `scripts/lib/config-load.test.mjs`, `bin/session-start.test.js`
+- **A file or folder whose name starts with two dots is treated like any other.** `journal.outputDirectory` accepts such a name, and the list of modified files shows such a file by its path inside the project. — test: `lib/contained-dir.test.js`, `lib/handoff-journal.test.js`, `lib/state-snapshot.test.js`
+- **The wait for the journal lock ends after half a second, whatever the computer's clock does.** A lock file dated more than a second from now, in either direction, counts as left behind. A step removes the lock only while the lock is still its own. — test: `lib/handoff-lock.test.js`
+- **The README says what happens when two sessions share one project.** A project has one journal: it holds the session that recorded last, and the other session's lists start again at its next step. — test: none (a README sentence)
+
+### Security
+- **A home folder that is empty or not an absolute path is treated as no home by the hooks and scripts, which then read and write nothing global of their own, unless `CLAUDE_CONFIG_DIR` is an absolute path: the global config there is still used.** — test: `lib/load-config.test.js`, `scripts/lib/config-load.test.mjs`, `bin/session-start.test.js`, `scripts/configure-global.test.mjs`
+
 ## [2.9.4] - 2026-12-17
 
 Only .git marks a project when home is the top of a disk
