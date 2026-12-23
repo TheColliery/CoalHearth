@@ -118,12 +118,37 @@ export function checkRepoWriteTarget(target, root) {
   if (!isContained(realAnc, realRoot)) throw new RepoWriteRefused(`${target} leads outside the project (${realAnc} is not inside ${realRoot})`);
 }
 
+// A refusal that is a busy file, on Windows only: tried again 20 ms apart, for at most half a second by the monotonic clock.
+// Any other code, and every other platform, fails at once, as it always did.
+const RENAME_RETRY_CODES = ['EPERM', 'EACCES', 'EBUSY'];
+const RENAME_RETRY_MS = 500;
+const RENAME_RETRY_STEP_MS = 20;
+const RENAME_WAIT = new Int32Array(new SharedArrayBuffer(4));
+// Returns true when the rename went through. Returns false, with no write, when `stillSame` says the target moved before a retry.
+// The look and the rename are two steps: a save that lands between them is not seen.
+function renameWithRetry(from, to, stillSame) {
+  const started = performance.now();
+  for (;;) {
+    try {
+      fs.renameSync(from, to);
+      return true;
+    } catch (e) {
+      const busy = process.platform === 'win32' && RENAME_RETRY_CODES.includes(e && e.code);
+      if (!busy || performance.now() - started >= RENAME_RETRY_MS) throw e;
+      Atomics.wait(RENAME_WAIT, 0, 0, RENAME_RETRY_STEP_MS);
+      if (stillSame && !stillSame()) return false;
+    }
+  }
+}
+
 // Create the directory, then replace `target` with `content` through a temp. `root` null = no containment (the user's
 // own global config, which dotfile managers legitimately link). `mode`, when given, is applied to the temp BEFORE the rename,
 // so the replacement never sits on the default bits (r29sm: a rename gave a 0600 global config back as 0644).
 // DIVERGENCE from CoalMine 02dff20 (CWK2-069): the temp is `<target>.<random>.tmp` (writeTempExclusive): a name taken
 // by something else is a failure, never removed. The cleanup below removes only the temp this call made.
-export function writeRepoFile(target, content, root, mode) {
+// On Windows another process holding the target can refuse the rename for a moment: that refusal is tried again (renameWithRetry).
+// `stillSame`, when given, is asked before each new try; false means the target moved, nothing is written, and the call returns false.
+export function writeRepoFile(target, content, root, mode, stillSame) {
   if (root != null) checkRepoWriteTarget(target, root);
   refuseIfReadOnly(target); // before the folder is made and before the temp exists
   fs.mkdirSync(path.dirname(target), { recursive: true });
@@ -131,8 +156,9 @@ export function writeRepoFile(target, content, root, mode) {
   try {
     temp = writeTempExclusive(target, content);
     if (mode !== undefined && mode !== null) fs.chmodSync(temp, mode);
-    fs.renameSync(temp, target);
-    temp = null;
+    const replaced = renameWithRetry(temp, target, stillSame);
+    if (replaced) temp = null; // the rename moved the temp: there is nothing left to remove
+    return replaced;
   } finally {
     if (temp !== null) { try { fs.rmSync(temp, { force: true }); } catch { /* best-effort */ } }
   }

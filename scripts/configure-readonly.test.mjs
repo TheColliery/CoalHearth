@@ -204,3 +204,44 @@ test('an old config at 0400 moved to the new name is one its owner can write', (
   const now = modeOf(path.join(dir, '.claude', 'coal', 'coalhearth.json'));
   assert.equal(now & 0o200, 0o200, 'the owner can write the new config (mode ' + now.toString(8) + ')');
 });
+
+// A stand-in for Windows, loaded before configure.mjs: the first rename is refused, and in that moment another process writes the config.
+const BUSY_STAND_IN = [
+  "const fs = require('node:fs');",
+  "Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });",
+  "const realRename = fs.renameSync; let calls = 0;",
+  "fs.renameSync = function (from, to) {",
+  "  calls += 1;",
+  "  if (calls === 1) {",
+  "    fs.writeFileSync(process.env.PC_TARGET, 'other');",
+  "    const e = new Error('EPERM: busy'); e.code = 'EPERM'; throw e;",
+  "  }",
+  "  return realRename.call(fs, from, to);",
+  "};",
+].join('\n');
+
+for (const [what, before, kept, words] of [
+  ['a config', '{"language":"th"}\n', ['coalhearth.json'], /changed while this ran; re-run; nothing was written\./],
+  ['a malformed config', '{"language": ', ['coalhearth.json', 'coalhearth.json.bak'], /changed while this ran; re-run; nothing was written but the backup\./],
+]) test(`${what} another process writes in the moment a refused rename is tried again is not written over: the run says so, exits 1, and the other bytes stay`, (t) => {
+  const dir = project(t);
+  const home = path.join(dir, 'home');
+  fs.mkdirSync(home);
+  const file = path.join(dir, '.claude', 'coal', 'coalhearth.json');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, before);
+  const preload = path.join(dir, 'busy-stand-in.cjs');
+  fs.writeFileSync(preload, BUSY_STAND_IN);
+  const env = {};
+  for (const [k, v] of Object.entries(process.env)) if (!SANDBOXED_KEYS.includes(k.toUpperCase()) && !/^GIT_/i.test(k)) env[k] = v;
+  for (const k of SANDBOXED_KEYS) env[k] = k === 'CLAUDE_CONFIG_DIR' ? path.join(home, '.claude') : home;
+  env.PC_TARGET = file;
+  const r = spawnSync(process.execPath, ['--require', preload, script, '--language', 'auto'], {
+    cwd: dir, encoding: 'utf8', timeout: 60000, killSignal: 'SIGKILL', env: { ...env, NODE_OPTIONS: '--max-old-space-size=2048' },
+  });
+  const out = (r.stdout || '') + (r.stderr || '');
+  assert.equal(r.status, 1, out);
+  assert.match(out, words, out);
+  assert.equal(fs.readFileSync(file, 'utf8'), 'other', 'the other process bytes stay');
+  assert.deepEqual(fs.readdirSync(path.dirname(file)), kept, 'no temp is left');
+});

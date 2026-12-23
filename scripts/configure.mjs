@@ -258,8 +258,8 @@ function sayUnreadable(readPath, why) {
 }
 
 // The file is not the one this run read, so writing would drop what somebody else just put there.
-function sayChanged(p) {
-  console.error(`Error: ${p} changed while this ran; re-run; nothing was written.`);
+function sayChanged(p, but = '') {
+  console.error(`Error: ${p} changed while this ran; re-run; nothing was written${but}.`);
 }
 
 // Why a config was not read as text, in words. A reason that is not here is one of the reader's own (sayUnreadable).
@@ -498,7 +498,10 @@ function main() {
       const now = readRepoBytesWithIdentity(p, readRoot, MAX_CONFIG_BYTES);
       return bytes === null ? now.why === 'absent' : now.bytes !== null && now.bytes.equals(bytes);
     };
-    const moved = !same(readFrom, rawBytes) ? readPath : (writePath !== readPath && !same(writePath, null) ? writePath : null);
+    const movedNow = () => (!same(readFrom, rawBytes) ? readPath : (writePath !== readPath && !same(writePath, null) ? writePath : null));
+    // The same check again before a retry of a refused rename (writeRepoFile): an editor that saves the file in that moment is seen here.
+    const sayMoved = () => { process.exitCode = 1; sayChanged(movedNow() || readPath, malformed !== null && !readIsLegacy ? ' but the backup' : ''); };
+    const moved = movedNow();
     if (moved !== null) {
       process.exitCode = 1;
       sayChanged(moved);
@@ -520,6 +523,7 @@ function main() {
         console.error(`Error: existing config ${malformed}, and it could not be backed up to ${bak} (${(bakErr && bakErr.code) || 'error'}) \u2014 nothing was written and ${readPath} is untouched. Remove or rename ${bak} (it may be a directory), or free the space/permission it needs, then run again.`);
         return;
       }
+      if (movedNow() !== null) return sayMoved(); // the backup's own write may have waited, so the file is looked at once more
     }
     try {
       const out = JSON.stringify(cfg, null, 2) + '\n';
@@ -530,11 +534,11 @@ function main() {
         // The user's own home config: a link to it (a dotfile manager's) is followed on purpose, so the write goes to the RESOLVED target,
         // as a temp renamed over it. writeRepoFile checks that target for read-only before the folder or the temp exists. No root is
         // passed, so there is no containment check: the global file is the user's own, wherever its link points.
-        writeRepoFile(globalTarget, out, null, existingMode(globalTarget)); // the replacement keeps the mode of the file it replaces (r29sm)
+        if (!writeRepoFile(globalTarget, out, null, existingMode(globalTarget), () => movedNow() === null)) return sayMoved(); // the replacement keeps the mode of the file it replaces (r29sm)
       } else {
         // The config keeps the permissions of the file it rewrites; a move from the old name adds owner-write, so a read-only old config does not make the new one read-only.
         const mode = existingMode(readFrom);
-        writeRepoFile(writePath, out, projectRoot, mode === null ? null : mode | 0o200); // CWK-137: realpath-and-contain, then a temp replaced into place
+        if (!writeRepoFile(writePath, out, projectRoot, mode === null ? null : mode | 0o200, () => movedNow() === null)) return sayMoved(); // realpath-and-contain, then a temp replaced into place
       }
       wroteAny = true;
       // BB-533: the legacy file is moved aside once the new home is written. The git probe runs before the move and only chooses the
