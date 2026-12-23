@@ -777,3 +777,82 @@ test('a relative home folder: the session start says that no home folder is know
   assert.match(r.stdout, /\[CoalHearth\] NO HOME: the home folder is not known/, 'the one line that says no home');
   assert.strictEqual(fs.existsSync(path.join(cwd, RELATIVE_HOME)), false, 'no update stamp is written');
 });
+
+// A setting's word is read as it is meant: a space or a capital letter beside an off word, or a yes-or-no in quotes, through the real session start.
+// The stamp is written only when the update check is due, and the recovery block is printed only when its yes-or-no is yes.
+function wordSession({ global, project }) {
+  const { home, cwd } = sandbox();
+  if (global !== undefined) {
+    fs.mkdirSync(path.join(home, '.claude'), { recursive: true });
+    fs.writeFileSync(path.join(home, '.claude', '.coalhearth.json'), JSON.stringify(global), 'utf8');
+  }
+  if (project !== undefined) {
+    fs.mkdirSync(path.join(cwd, '.claude', 'coal'), { recursive: true });
+    fs.writeFileSync(path.join(cwd, '.claude', 'coal', 'coalhearth.json'), JSON.stringify(project), 'utf8');
+  }
+  plantInProgressJournal(cwd);
+  return { home, cwd, r: runHook(cwd, home) };
+}
+const updateStampOf = (home) => path.join(home, '.claude', 'coal', 'coalhearth', 'update-check');
+
+test('control: with no word set, the unfinished journal is injected as a recovery block', (t) => {
+  const { home, cwd, r } = wordSession({});
+  t.after(() => cleanup(home, cwd));
+  assert.match(r.stdout, /Warm-Resume Recovery/, 'the block is printed');
+});
+
+test('update: a global "off " with a space after it turns the update check off', (t) => {
+  const { home, cwd, r } = wordSession({ global: { update: { updateMode: 'off ' } } });
+  t.after(() => cleanup(home, cwd));
+  assert.strictEqual(r.status, 0);
+  assert.strictEqual(fs.existsSync(updateStampOf(home)), false, 'no update stamp: the check is off');
+});
+
+test('update: a global " OFF" with a space before it and a capital letter turns the update check off', (t) => {
+  const { home, cwd, r } = wordSession({ global: { update: { updateMode: ' OFF' } } });
+  t.after(() => cleanup(home, cwd));
+  assert.strictEqual(r.status, 0);
+  assert.strictEqual(fs.existsSync(updateStampOf(home)), false, 'no update stamp: the check is off');
+});
+
+test('update: a project "off " beside a global "auto" turns the update check off', (t) => {
+  const { home, cwd, r } = wordSession({ global: { update: { updateMode: 'auto' } }, project: { update: { updateMode: 'off ' } } });
+  t.after(() => cleanup(home, cwd));
+  assert.strictEqual(r.status, 0);
+  assert.strictEqual(fs.existsSync(updateStampOf(home)), false, 'no update stamp: the project asked for off');
+});
+
+test('update: a project " OFF " beside a global "auto" turns the update check off', (t) => {
+  const { home, cwd, r } = wordSession({ global: { update: { updateMode: 'auto' } }, project: { update: { updateMode: ' OFF ' } } });
+  t.after(() => cleanup(home, cwd));
+  assert.strictEqual(r.status, 0);
+  assert.strictEqual(fs.existsSync(updateStampOf(home)), false, 'no update stamp: the project asked for off');
+});
+
+test('recovery: a project "false" in quotes beside a global true keeps the recovery block quiet', (t) => {
+  const { home, cwd, r } = wordSession({ global: { recovery: { autoInjectPrompt: true } }, project: { recovery: { autoInjectPrompt: 'false' } } });
+  t.after(() => cleanup(home, cwd));
+  assert.strictEqual(r.status, 0);
+  assert.doesNotMatch(r.stdout, /Warm-Resume Recovery/, 'no recovery block: the project said no');
+});
+
+test('recovery: a project " false " with spaces beside a global true keeps the recovery block quiet', (t) => {
+  const { home, cwd, r } = wordSession({ global: { recovery: { autoInjectPrompt: true } }, project: { recovery: { autoInjectPrompt: ' false ' } } });
+  t.after(() => cleanup(home, cwd));
+  assert.strictEqual(r.status, 0);
+  assert.doesNotMatch(r.stdout, /Warm-Resume Recovery/, 'no recovery block: the project said no');
+});
+
+test('recovery: a global "false" in quotes alone keeps the recovery block quiet', (t) => {
+  const { home, cwd, r } = wordSession({ global: { recovery: { autoInjectPrompt: 'false' } } });
+  t.after(() => cleanup(home, cwd));
+  assert.strictEqual(r.status, 0);
+  assert.doesNotMatch(r.stdout, /Warm-Resume Recovery/, 'no recovery block: the global said no');
+});
+
+test('recovery: a global "false " with a space beside a project true keeps the recovery block quiet', (t) => {
+  const { home, cwd, r } = wordSession({ global: { recovery: { autoInjectPrompt: 'false ' } }, project: { recovery: { autoInjectPrompt: true } } });
+  t.after(() => cleanup(home, cwd));
+  assert.strictEqual(r.status, 0);
+  assert.doesNotMatch(r.stdout, /Warm-Resume Recovery/, 'no recovery block: the global said no');
+});

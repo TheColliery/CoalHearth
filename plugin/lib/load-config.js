@@ -295,11 +295,15 @@ const CONSENT_GROUPS = new Set(['update', 'recovery', 'journal']);
 function isGroup(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }
 const UPDATE_MODE_LOUDNESS = { off: 0, remind: 1, ask: 2, auto: 3 };
 const SCHEMA_DEFAULT_UPDATE_MODE = 'ask';
+// A setting's word as it is meant: "off " and "OFF" are off. Not a string: null.
+const safetyWord = (v) => (typeof v === 'string' ? v.trim().toLowerCase() : null);
 function quieterUpdateMode(globalMode, projectMode) {
-  if (typeof projectMode !== 'string') return globalMode; // project didn't touch it -> nothing to clamp
-  const g = typeof globalMode === 'string' ? globalMode : SCHEMA_DEFAULT_UPDATE_MODE; // R2
-  const rank = (m) => (Object.prototype.hasOwnProperty.call(UPDATE_MODE_LOUDNESS, m.toLowerCase()) ? UPDATE_MODE_LOUDNESS[m.toLowerCase()] : UPDATE_MODE_LOUDNESS.auto);
-  return rank(projectMode) < rank(g) ? projectMode : g;
+  const project = safetyWord(projectMode);
+  const g = safetyWord(globalMode);
+  if (project === null) return g === null ? globalMode : g; // project didn't touch it -> nothing to clamp
+  const rank = (m) => (Object.prototype.hasOwnProperty.call(UPDATE_MODE_LOUDNESS, m) ? UPDATE_MODE_LOUDNESS[m] : UPDATE_MODE_LOUDNESS.auto);
+  const base = g === null ? SCHEMA_DEFAULT_UPDATE_MODE : g; // R2
+  return rank(project) < rank(base) ? project : base;
 }
 
 // R3 (hooks-safety.md §9): recovery.autoInjectPrompt is CH's SECOND hook-read consent
@@ -317,10 +321,17 @@ function quieterUpdateMode(globalMode, projectMode) {
 // suggestion) in the recovery block, never an offer, a scan, or any spend — the
 // docsDriftNudge analogue. Stays plain project-wins, same as caps/paths.
 const SCHEMA_DEFAULT_AUTO_INJECT = true;
+// true, false, or the same two words in quotes; anything else is not a value: undefined.
+function yesNo(v) {
+  const word = safetyWord(v);
+  if (v === false || word === 'false') return false;
+  return v === true || word === 'true' ? true : undefined;
+}
 function quieterAutoInjectPrompt(globalValue, projectValue) {
-  if (typeof projectValue !== 'boolean') return globalValue;
-  const g = typeof globalValue === 'boolean' ? globalValue : SCHEMA_DEFAULT_AUTO_INJECT; // R2
-  return g && projectValue;
+  const g = yesNo(globalValue);
+  const project = yesNo(projectValue);
+  if (project === undefined) return g;
+  return (g === undefined ? SCHEMA_DEFAULT_AUTO_INJECT : g) && project; // R2
 }
 
 // 08a (owner BB-49 (1), UMB-456; hooks-safety.md section 9, the config-cascade clamp): journal.outputDirectory is GLOBAL-ONLY. A project config ships with a cloned repo and this path
@@ -443,7 +454,7 @@ function loadConfig(opts) {
   if (isGroup(merged.recovery)) {
     const g = global.recovery && global.recovery.autoInjectPrompt;
     const p = project.recovery && project.recovery.autoInjectPrompt;
-    if (typeof g === 'boolean' || typeof p === 'boolean') merged.recovery.autoInjectPrompt = quieterAutoInjectPrompt(g, p);
+    if (yesNo(g) !== undefined || yesNo(p) !== undefined) merged.recovery.autoInjectPrompt = quieterAutoInjectPrompt(g, p);
   }
   clampOutputDirectory(merged, global, project);
   return merged;

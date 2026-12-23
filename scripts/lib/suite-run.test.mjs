@@ -630,3 +630,37 @@ test('scripts/test.mjs without its judge is a clean message and a red exit, neve
   assert.match(r.stderr, /test runner: cannot load scripts\/lib\/suite-run\.mjs \(ERR_MODULE_NOT_FOUND\)/);
   assert.doesNotMatch(r.stderr, /\n\s+at /, 'no stack frame');
 });
+
+// A pinned file's budget runs on the monotonic clock: a wall clock that steps while the run is going must not drop the next pinned file,
+// nor give it more budget than it was given. The step happens when the first pinned file starts; the second is the one judged.
+async function runWithWallClockStepMidRun(offsetMs) {
+  const realNow = Date.now;
+  const events = [];
+  let stepped = false;
+  try {
+    const r = await run({
+      files: ['three.fixture.mjs', 'four.fixture.mjs'], deadlineMs: 60000,
+      onEvent: (e) => {
+        events.push(e);
+        if (!stepped && e.type === 'pinned') { stepped = true; Date.now = () => realNow() + offsetMs; }
+      },
+      expect: { floors: {}, names: { 'three.fixture.mjs': ['alpha', 'beta', 'gamma'], 'four.fixture.mjs': ['alpha', 'beta', 'gamma', 'delta'] } },
+    });
+    return { r, events };
+  } finally {
+    Date.now = realNow;
+  }
+}
+
+test('runSuite: a pinned file still runs when the wall clock steps an hour ahead during the run', async () => {
+  const { r } = await runWithWallClockStepMidRun(3600 * 1000);
+  const four = byName(r, 'four.fixture.mjs');
+  assert.equal(four.status, STATUS.PASS, `a clock step dropped the pinned file: ${four.reason}`);
+});
+
+test('runSuite: a pinned file under a wall clock stepped an hour back during the run gets no more budget than it was given', async () => {
+  const { events } = await runWithWallClockStepMidRun(-3600 * 1000);
+  const pinned = events.find((e) => e.type === 'pinned' && e.file === 'four.fixture.mjs');
+  assert.ok(pinned, 'the pinned file reported its budget');
+  assert.ok(pinned.deadlineMs <= 60000, `the budget grew to ${pinned.deadlineMs} ms under a clock step back`);
+});

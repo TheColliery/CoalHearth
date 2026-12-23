@@ -136,7 +136,8 @@ export async function runSuite(opts) {
   const { files, expect, cwd, env = process.env, heapMb, fileTimeoutMs, deadlineMs, fileClockMs, read, serial, onEvent } = opts;
   const problems = expectProblems(expect, files);
   if (problems.length) return { exitCode: 1, problems, results: [], summary: null, extras: {} };
-  const started = Date.now();
+  // The whole-run budget runs on the monotonic clock, so a wall clock stepped back never raises it (or cuts it short).
+  const started = performance.now();
   const pinned = files.filter((f) => Object.hasOwn(expect.names, f));
   const waved = files.filter((f) => !Object.hasOwn(expect.names, f));
   const byFile = new Map();
@@ -146,16 +147,16 @@ export async function runSuite(opts) {
   }
   const extras = {};
   for (const file of pinned) {
-    const left = deadlineMs - (Date.now() - started);
+    const left = deadlineMs - (performance.now() - started);
     if (left <= 0) {
       byFile.set(file, { file, name: file, status: STATUS.NOT_RUN, reason: 'the whole-run deadline was reached before this file started', counts: null, failing: [] });
       continue;
     }
     const args = { file, cwd, env, heapMb, fileTimeoutMs, deadlineMs: left, fileClockMs };
     onEvent?.({ type: 'pinned', file, deadlineMs: args.deadlineMs }); // the budget the pinned run is GIVEN, readable without a clock
-    const t0 = Date.now();
+    const t0 = performance.now();
     const { result, names } = await runPinned(args);
-    result.ms = Date.now() - t0; // r29mq T: the TIME line of a pinned file (the canon's timeLines reads a finite ms), whatever its status; a NOT_RUN file never reaches this line
+    result.ms = Math.round(performance.now() - t0); // the TIME line of a pinned file (the canon's timeLines reads a finite ms), whatever its status; a NOT_RUN file never reaches this line
     if (result.status === STATUS.PASS || result.status === STATUS.SKIP) {
       const { missing, extra } = judgeNames(expect.names[file], names);
       if (missing.length) { result.status = STATUS.FAIL; result.reason = `expected test name(s) missing: ${listSome(missing)}`; }

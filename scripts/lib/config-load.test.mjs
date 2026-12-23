@@ -1051,3 +1051,42 @@ test('a throwing home folder: there is no global config path, and nothing throws
     os.homedir = real;
   }
 });
+
+// The same word table through both loaders: the ESM one the scripts read and the CJS one the hooks read must agree, and each word reads as it was meant.
+const WORD_TABLE = [
+  { name: 'update: global "off " alone', global: { update: { updateMode: 'off ' } }, want: ['update', 'off'] },
+  { name: 'update: global " OFF" alone', global: { update: { updateMode: ' OFF' } }, want: ['update', 'off'] },
+  { name: 'update: project "off " beside global "auto"', global: { update: { updateMode: 'auto' } }, project: { update: { updateMode: 'off ' } }, want: ['update', 'off'] },
+  { name: 'update: project " OFF " beside global "auto"', global: { update: { updateMode: 'auto' } }, project: { update: { updateMode: ' OFF ' } }, want: ['update', 'off'] },
+  { name: 'recovery: project "false" in quotes beside global true', global: { recovery: { autoInjectPrompt: true } }, project: { recovery: { autoInjectPrompt: 'false' } }, want: ['recovery', false] },
+  { name: 'recovery: project " false " beside global true', global: { recovery: { autoInjectPrompt: true } }, project: { recovery: { autoInjectPrompt: ' false ' } }, want: ['recovery', false] },
+  { name: 'recovery: global "false" in quotes alone', global: { recovery: { autoInjectPrompt: 'false' } }, want: ['recovery', false] },
+  { name: 'recovery: global "false " beside project true', global: { recovery: { autoInjectPrompt: 'false ' } }, project: { recovery: { autoInjectPrompt: true } }, want: ['recovery', false] },
+];
+const pickWord = (merged, [group, key]) => (group === 'update' ? merged.update.updateMode : merged.recovery.autoInjectPrompt);
+for (const w of WORD_TABLE) {
+  test(`both loaders read ${w.name} as it was meant`, (t) => {
+    const { root } = project(t);
+    const home = mkT(t);
+    put(home, path.join('.claude', '.coalhearth.json'), w.global);
+    if (w.project) put(root, path.join('.claude', 'coal', 'coalhearth.json'), w.project);
+    const esm = loadMergedConfig({ cwd: root, home });
+    const cjsMerged = cjs.loadConfig({ cwd: root, home });
+    assert.strictEqual(pickWord(esm, w.want), w.want[1], 'the ESM loader reads the word as it was meant');
+    assert.strictEqual(pickWord(cjsMerged, w.want), w.want[1], 'the CJS loader reads the word as it was meant');
+    assert.deepStrictEqual(pickWord(cjsMerged, w.want), pickWord(esm, w.want), 'both loaders say the same');
+  });
+}
+
+test('no home folder: both loaders say the same one line', () => {
+  const cwd = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'coalhearth-nohome-')));
+  try {
+    fs.mkdirSync(path.join(cwd, '.git'));
+    const lines = configNotices({ cwd, home: 'rel' });
+    assert.equal(lines.length, 1);
+    assert.match(lines[0], /^NO HOME: /);
+    assert.deepEqual(lines, requireCjs('../../lib/load-config.js').configNotices({ cwd, home: 'rel' }));
+  } finally {
+    fs.rmSync(cwd, { recursive: true, force: true });
+  }
+});

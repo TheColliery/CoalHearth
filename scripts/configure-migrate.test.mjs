@@ -23,6 +23,7 @@ const WINDOWS = process.platform === 'win32';
 function makeWritable(p) {
   let st;
   try { st = fs.lstatSync(p); } catch { return; }
+  if (st.isSymbolicLink()) return; // chmod follows a link: its target is made writable where it stands
   if (st.isDirectory()) for (const e of fs.readdirSync(p)) makeWritable(path.join(p, e));
   try { fs.chmodSync(p, st.isDirectory() ? 0o755 : 0o644); } catch { /* best-effort */ }
 }
