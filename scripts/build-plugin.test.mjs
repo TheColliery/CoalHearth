@@ -69,6 +69,20 @@ test('a dist copy differing from source only by CRLF-vs-LF on a TEXT_EXTS file r
   fs.rmSync(distRoot, { recursive: true, force: true });
 });
 
+// a .cjs file is text too: the same CRLF-only difference reads as in sync (the decoder ships as lib/read-text.cjs).
+test('a dist copy differing from source only by CRLF-vs-LF on a .cjs file reads as in sync', () => {
+  const distRoot = mkTmp();
+  buildDist(distRoot);
+  const rel = path.join('lib', 'read-text.cjs');
+  const srcBytes = fs.readFileSync(path.join(repoRoot, rel));
+  const flipped = flipEol(srcBytes);
+  assert.notDeepEqual(flipped, srcBytes, 'fixture setup: the flip must actually change the bytes');
+  fs.writeFileSync(path.join(distRoot, rel), flipped);
+  const drift = checkDist(distRoot);
+  assert.ok(!drift.some((d) => d.includes(rel)), `expected no stale entry for ${rel}, got: ${JSON.stringify(drift)}`);
+  fs.rmSync(distRoot, { recursive: true, force: true });
+});
+
 // board #59: a REAL content edit made under CRLF line endings must still fail
 // loud. INSERTION-shaped deliberately (adding a token the original did not
 // have) — a delete/replace-shaped edit can pass against a sabotaged predicate

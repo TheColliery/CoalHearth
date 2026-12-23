@@ -7,11 +7,11 @@
 // headless/cron invocation) is safe by construction: the hook only PRINTS —
 // it never asks anything, so there's no consent step to skip.
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { ResumeEngine } = require('../lib/resume-engine.js');
 const { findWorkspaceRoot } = require('../lib/contained-dir.js');
 const { readRepoFileBounded, writeTempExclusive, MAX_STAMP_BYTES } = require('../lib/repo-fs.js');
+const { userHome } = require('../lib/user-home.js');
 // Shared with post-tool-use.js — both hooks MUST resolve the journal dir IDENTICALLY
 // (this honors CLAUDE_CONFIG_DIR). The earlier inline copy hardcoded '.claude', so a
 // custom config dir silently diverged the WRITE path (post-tool) from the READ path
@@ -35,8 +35,10 @@ function updateDue(config) {
     // copy source — kept INLINE here, not extracted to lib/, per hooks-safety.md's
     // hook-logic-stays-inline discipline). Read-new-fallback-old; write-new-drop-old
     // (no-old-version-leftover).
-    const stamp = path.join(os.homedir(), '.claude', 'coal', 'coalhearth', 'update-check');
-    const oldStamp = path.join(os.homedir(), '.claude', '.coalhearth-update-check');
+    const home = userHome();
+    if (!home) return false; // no home: no place for the stamp, and without one the check would be due at every start
+    const stamp = path.join(home, '.claude', 'coal', 'coalhearth', 'update-check');
+    const oldStamp = path.join(home, '.claude', '.coalhearth-update-check');
     let last = 0;
     // CWK-137 (R14): a HOME file (root null: a dotfile manager may link it) but still a bounded regular-file read --
     // a FIFO or /dev/zero there is a hang or an allocation. Over MAX_STAMP_BYTES = skipped, so the check reads as due.

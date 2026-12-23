@@ -74,8 +74,10 @@ import { spawnSync } from 'node:child_process';
 import { CONFIG_SCHEMA, validateValue } from './lib/config-schema.mjs';
 import { parseJsonc } from './lib/jsonc.mjs';
 import { findProjectRoot, projectConfigPath, projectConfigCandidates, globalConfigPath } from './lib/config-load.mjs';
-import { MAX_CONFIG_BYTES, readRepoBytesWithIdentity, writeRepoFile, RepoWriteRefused, ReadOnlyRefused, refuseIfReadOnly } from './lib/repo-fs.mjs';
+import { MAX_CONFIG_BYTES, readRepoBytesWithIdentity, writeRepoFile, RepoWriteRefused, ReadOnlyRefused, refuseIfReadOnly, checkRepoWriteTarget } from './lib/repo-fs.mjs';
 import { gitEnv } from './lib/git-env.mjs';
+import { decodeText } from '../lib/read-text.cjs';
+import { takeConfigLock } from './lib/config-lock.mjs';
 
 // R19 (CodeRabbit PR #19 thread 14): does git TRACK `file`? 'tracked' | 'untracked' | 'unknown'. The legacy migration removes the old config only
 // when it is untracked or there is nothing to ask: a tracked root `.coalhearth.json` is often a team-shared, committed file, and deleting it here
@@ -106,17 +108,16 @@ function presence(p) {
   }
 }
 // The global config is the user's own home file, and a link to it is followed on purpose. An existing target resolves by realpath.
-// A dangling link, or an absent file, resolves to where the write lands today: the link's own target, or the path itself.
-function resolveGlobalTarget(p) {
+// What is not there yet resolves to the place it will be made in: every folder above it resolved, and a link to nothing followed to where it leads.
+function resolveGlobalTarget(p, hops = 0) {
   try { return fs.realpathSync.native(p); } catch (e) { if (!e || e.code !== 'ENOENT') throw e; }
-  let cur = p;
-  for (let hops = 0; hops < 40; hops++) {
-    let st;
-    try { st = fs.lstatSync(cur); } catch { return cur; } // nothing at cur: the write creates it here
-    if (!st.isSymbolicLink()) return cur;
-    cur = path.resolve(path.dirname(cur), fs.readlinkSync(cur));
-  }
-  throw new Error(`too many links to resolve ${p}`);
+  if (hops > 40) throw new Error(`too many links to resolve ${p}`);
+  const parent = path.dirname(p);
+  if (parent === p) return p;
+  const here = path.join(resolveGlobalTarget(parent, hops), path.basename(p));
+  let to;
+  try { to = fs.readlinkSync(here); } catch { return here; } // not a link: nothing is there, and the write creates it here
+  return resolveGlobalTarget(path.resolve(path.dirname(here), to), hops + 1);
 }
 // The mode of the file a rename is about to replace, or null when there is none yet. The replacement takes these bits (writeRepoFile).
 function existingMode(p) {
@@ -252,6 +253,18 @@ function parseValue(flagKey, spec, raw) {
   }
 }
 
+function sayUnreadable(readPath, why) {
+  console.error(`Error: the existing config ${readPath} cannot be read safely (${why}) \u2014 nothing was written and it is untouched. Remove or fix it (a file over ${MAX_CONFIG_BYTES} bytes, a link to a file outside the project or in another folder, a linked folder above it, a special file or a permission problem), then run this again.`);
+}
+
+// The file is not the one this run read, so writing would drop what somebody else just put there.
+function sayChanged(p) {
+  console.error(`Error: ${p} changed while this ran; re-run; nothing was written.`);
+}
+
+// Why a config was not read as text, in words. A reason that is not here is one of the reader's own (sayUnreadable).
+const NOT_TEXT = { 'utf-16': 'it looks like UTF-16, or it holds NUL bytes', 'nul-byte': 'it holds NUL bytes', 'not-utf-8': 'it holds a byte that is not valid UTF-8' };
+
 function main() {
   const args = process.argv.slice(2);
   if (args.length === 0 || args.includes('--help') || args.includes('-h')) {
@@ -278,113 +291,10 @@ function main() {
   const globalIdx = args.indexOf('--global');
   const isGlobal = globalIdx !== -1;
   if (isGlobal) args.splice(globalIdx, 1);
-  // 08a (owner BB-49 (1), UMB-456): journal.outputDirectory is GLOBAL-ONLY -- the loader ignores a project value (hooks-safety.md section 9), so writing one would leave a value
-  // that does nothing. Refused here, before the config is read or anything is backed up or written, so the whole invocation writes nothing.
-  const projectOnlyRefused = GLOBAL_ONLY_FLAGS.find((k) => !isGlobal && args.includes('--' + k));
-  if (projectOnlyRefused) {
-    process.exitCode = 1;
-    console.error(`Error: --${projectOnlyRefused} can only be set in the GLOBAL config: a project config's value is ignored (a cloned repo must not choose where the hooks write). Run it with --global to write the global config. Nothing was written.`);
-    return;
-  }
-  const projectRoot = findProjectRoot(process.cwd());
-  const legacyPaths = [path.join(projectRoot, '.claude', '.coalhearth.json'), path.join(projectRoot, '.coalhearth.json')];
-  const readPath = isGlobal ? globalConfigPath() : projectConfigPath(process.cwd());
-  const readIsLegacy = !isGlobal && legacyPaths.includes(readPath);
-  const writePath = isGlobal
-    ? readPath
-    : (readIsLegacy ? projectConfigCandidates(process.cwd())[0] : readPath);
-
-  let cfg = {};
-  let hadComments = false;
-  let malformedLegacy = null; // why the legacy file is malformed: it is moved aside after the new config is written, not copied here (BB-533 bounce F-a)
-  // An earlier backup is looked for before this run writes anything, so a backup this run makes is never counted as earlier.
-  const earlierBak = readIsLegacy && presence(readPath + '.bak') === 'present';
-  // Read once via try/catch (no existsSync precheck) so there is no check-to-use gap.
-  // BOM strip via charCodeAt, this room's own established shape (config-load.mjs's
-  // readJsonc) -- never a typed regex/literal for U+FEFF (this room's own hard-won
-  // lesson: a raw BOM character pasted into source gets silently converted to a real
-  // char by the tool layer).
-  // CWK-137 (R14): the read is bounded and, for the PROJECT config, contained. This is a WRITER, so anything that is
-  // present but cannot be read safely (an over-bound file, a FIFO or device, a link out of the project, a denied
-  // read) is a loud refusal -- never "absent", which would overwrite the one copy of a file the user wrote. The
-  // global layer keeps following links (a dotfile manager's symlink is legitimate there) but is still bounded.
-  const readRoot = isGlobal ? null : projectRoot;
-  const got = readRepoBytesWithIdentity(readPath, readRoot, MAX_CONFIG_BYTES);
-  let rawConfig = null;
-  let rawBytes = null;
-  if (got.bytes !== null) {
-    rawBytes = got.bytes;
-    let content = got.bytes.toString('utf8');
-    if (content.charCodeAt(0) === 0xfeff) content = content.slice(1);
-    rawConfig = content;
-  } else if (got.why !== 'absent' && got.why !== 'dir') {
-    process.exitCode = 1;
-    console.error(`Error: the existing config ${readPath} cannot be read safely (${got.why}) \u2014 nothing was written and it is untouched. Remove or fix it (a file over ${MAX_CONFIG_BYTES} bytes, a link to a file outside the project or in another folder, a linked folder above it, a special file or a permission problem), then run this again.`);
-    return;
-  }
-  // r29mq F3 (the reviewer's bounce): every target the run would write is checked before the FIRST write of the run. The config itself is written
-  // on every run, so a read-only config refuses HERE, before the malformed branch can write its .bak and before any temp exists. A valid read-only
-  // config refuses the same way it always did, only earlier. The backup's own check stays where the backup is written (writeRepoFile).
-  // r29sm: the global target is resolved here, once, and the check runs on it, the same path the write and the backup use. A link
-  // followed to a read-only file refuses before any .bak is written beside the link. A link that cannot be resolved refuses too, by name.
-  let globalTarget = null;
-  try {
-    if (isGlobal) globalTarget = resolveGlobalTarget(writePath);
-    refuseIfReadOnly(globalTarget !== null ? globalTarget : writePath);
-  } catch (e) {
-    if (!(e instanceof ReadOnlyRefused)) {
-      process.exitCode = 1;
-      console.error(`Error: Failed to write to config file: ${e.message}`);
-      return;
-    }
-    console.error(`FAIL ${e.message}`);
-    process.exitCode = 1;
-    return;
-  }
-  if (rawConfig !== null) {
-    let notObject = false;
-    try {
-      hadComments = rawConfig.includes('//');
-      const parsed = parseJsonc(rawConfig); // proto-pollution-guarded parse (jsonc.mjs)
-      // CWK-120 ride-along (a): valid JSON that is not a plain object ([], "str", 42, null, true) is NEVER
-      // accepted as the config -- and this is a WRITER: the old `... ? parsed : {}` fallback treated it as
-      // an empty config and OVERWROTE the file with no backup and no notice. It takes the malformed
-      // recovery below instead (back up, rebuild from defaults, exit 1), with an accurate message.
-      if (!(parsed && typeof parsed === 'object' && !Array.isArray(parsed))) { notObject = true; throw new Error('not a JSON object'); }
-      cfg = parsed;
-    } catch (e) {
-      // Fail loud (scripts-quality.md 1): a malformed config we silently overwrite is a
-      // partial failure the user must notice -- flag the non-zero exit even though the
-      // run continues from defaults.
-      process.exitCode = 1;
-      const why = notObject ? 'is valid JSON but not a JSON object' : 'is malformed';
-      if (readIsLegacy) {
-        // BB-533 (bounce F-a): a legacy file is not copied to a .bak here. The migration below moves it aside (these bytes included), so the
-        // backup holds them, and an earlier backup is replaced by that one rename. The warning is printed just before that move.
-        malformedLegacy = why;
-      } else {
-      try {
-        writeRepoFile(readPath + '.bak', rawBytes, readRoot); // the bytes already read: never copyFileSync, which follows a link planted at the .bak
-        console.warn(`Warning: existing config ${why} \u2014 backed it up to ${readPath}.bak and rebuilding.`);
-      } catch (bakErr) {
-        // r29mq Z: a read-only backup is refused by name, and nothing was written (the config itself is not written past this point).
-        if (bakErr instanceof ReadOnlyRefused) { console.error(`FAIL ${bakErr.message}`); return; }
-        // R8 FIXBACK L4 (head's ruling): NEVER write when the backup did not land -- the original is the only copy of a
-        // file the user wrote. Refuse: nothing written, the original stays byte-exact, exit 1, and the message says what
-        // happened and what to do next (Standard System 4). Keyed on the errno CODE, never its message (node/runtime.md 7).
-        console.error(`Error: existing config ${why}, and it could not be backed up to ${readPath}.bak (${(bakErr && bakErr.code) || 'error'}) \u2014 nothing was written and ${readPath} is untouched. Remove or rename ${readPath}.bak (it may be a directory), or free the space/permission it needs, then run again.`);
-        return;
-      }
-      }
-    }
-  }
-
-  // Flag lookup: the dotted key (or bare `language`) is the ONLY spelling recognised —
-  // no per-leaf aliases (neither exemplar's own `spec.flags` mechanism is used by any
-  // leaf in this schema today).
+  // Every flag is parsed before anything is read or written: a bad flag refuses the run here, with nothing backed up.
   const flagMap = new Map();
   for (const flagSpec of FLAG_SPECS) flagMap.set(`--${flagSpec.flagKey}`, flagSpec);
-
+  const updates = [];
   for (let i = 0; i < args.length; i++) {
     const entry = flagMap.get(args[i]);
     if (!entry) {
@@ -399,64 +309,272 @@ function main() {
       process.exitCode = 1;
       return;
     }
-    if (entry.groupKey === null) {
-      // The `language` scalar (AL-2) -- lands as a top-level value, NEVER wrapped in an
-      // object, however it was shaped before this write (a malformed prior value, an
-      // object, anything) -- a plain assignment replaces it cleanly.
-      cfg[entry.leafKey] = parsed.value;
-    } else {
-      // NEST WITHOUT CLOBBERING SIBLINGS: spread whatever is ALREADY at cfg[groupKey]
-      // (including any earlier flag in THIS SAME invocation targeting the same group)
-      // only when it is a genuine object; a missing or wrong-shaped prior value starts
-      // fresh rather than propagating garbage forward.
-      const existing = cfg[entry.groupKey];
-      const base = existing && typeof existing === 'object' && !Array.isArray(existing) ? existing : {};
-      cfg[entry.groupKey] = { ...base, [entry.leafKey]: parsed.value };
-    }
+    updates.push({ entry, value: parsed.value });
   }
+  // 08a (owner BB-49 (1), UMB-456): journal.outputDirectory is GLOBAL-ONLY -- the loader ignores a project value (hooks-safety.md section 9), so writing one would leave a value
+  // that does nothing. Refused here, before the config is read or anything is backed up or written, so the whole invocation writes nothing.
+  const projectOnlyRefused = GLOBAL_ONLY_FLAGS.find((k) => !isGlobal && args.includes('--' + k));
+  if (projectOnlyRefused) {
+    process.exitCode = 1;
+    console.error(`Error: --${projectOnlyRefused} can only be set in the GLOBAL config: a project config's value is ignored (a cloned repo must not choose where the hooks write). Run it with --global to write the global config. Nothing was written.`);
+    return;
+  }
+  if (isGlobal && !globalConfigPath()) {
+    process.exitCode = 1;
+    console.error('Error: --global needs your home folder, and it is not known: HOME (USERPROFILE on Windows) is empty or is not a full path. Set it and run this again. Nothing was written.');
+    return;
+  }
+  const projectRoot = findProjectRoot(process.cwd());
+  const legacyPaths = [path.join(projectRoot, '.claude', '.coalhearth.json'), path.join(projectRoot, '.coalhearth.json')];
+  let readPath = isGlobal ? globalConfigPath() : projectConfigPath(process.cwd());
+  let readIsLegacy = !isGlobal && legacyPaths.includes(readPath);
+  let writePath = isGlobal
+    ? readPath
+    : (readIsLegacy ? projectConfigCandidates(process.cwd())[0] : readPath);
 
-  try {
-    const out = JSON.stringify(cfg, null, 2) + '\n';
-    // r29mq Z: every target is checked BEFORE the first write. A read-only earlier backup refuses the run here, so the new home is not written
-    // first and the move at the end is never left to fail after it (the BB-533 order, with the 0444 refusal).
-    if (readIsLegacy && writePath !== readPath) refuseIfReadOnly(readPath + '.bak');
-    if (isGlobal) {
-      // The user's own home config: a link to it (a dotfile manager's) is followed on purpose, so the write goes to the RESOLVED target,
-      // as a temp renamed over it. writeRepoFile checks that target for read-only before the folder or the temp exists. No root is
-      // passed, so there is no containment check: the global file is the user's own, wherever its link points.
-      writeRepoFile(globalTarget, out, null, existingMode(globalTarget)); // the replacement keeps the mode of the file it replaces (r29sm)
-    } else {
-      writeRepoFile(writePath, out, projectRoot); // CWK-137: realpath-and-contain, then a temp replaced into place
+  // Two runs on one config meet at one lock, taken before anything is read. The lock sits beside the config the run will write (beside the
+  // resolved target for --global). After it is taken the paths are resolved again: the other run may have moved a legacy file into place,
+  // and then the run starts over with the new paths, and waits again.
+  const madeDirs = [];
+  const removeMadeDirs = () => { for (const d of [...madeDirs].reverse()) { try { fs.rmdirSync(d); } catch { /* not empty, or gone: leave it */ } } };
+  let lockTarget = null;
+  let lock = null;
+  for (let attempt = 0; lock === null; attempt++) {
+    try {
+      lockTarget = isGlobal ? resolveGlobalTarget(writePath) : writePath;
+    } catch (e) {
+      process.exitCode = 1;
+      console.error(`Error: Failed to write to config file: ${e.message}`);
+      return;
     }
-    // BB-533: the legacy file is moved aside once the new home is written. The git probe runs before the move and only chooses the
-    // extra line. A null snapshot means the legacy path gave no bytes to compare with, so nothing is moved.
-    if (readIsLegacy && writePath !== readPath) {
-      if (rawBytes === null) {
+    if (!isGlobal) {
+      try {
+        checkRepoWriteTarget(writePath, projectRoot); // a link in the chain is refused before anything is made, in every project run
+      } catch (e) {
         process.exitCode = 1;
-        console.error(`Error: ${readPath} gave no bytes to check, so nothing was moved. The new config at ${writePath} is written; check ${readPath} by hand.`);
-      } else {
-        const tracking = gitTracks(readPath, projectRoot);
-        // The earlier-backup check was taken before this run wrote anything (stated limit: a backup another process creates in the window is not seen).
-        if (malformedLegacy !== null) console.warn(`Warning: existing config ${malformedLegacy} — the new config is built from defaults, and the old file is kept as ${readPath}.bak.`);
-        moveLegacyAside(readPath, writePath, projectRoot, rawBytes, tracking, earlierBak);
+        const seen = e instanceof RepoWriteRefused ? readRepoBytesWithIdentity(readPath, projectRoot, MAX_CONFIG_BYTES).why : null;
+        if (seen && seen !== 'absent' && seen !== 'dir') sayUnreadable(readPath, seen);
+        else console.error(e instanceof RepoWriteRefused
+          ? `Error: refused to write the config \u2014 ${e.message}. Nothing was written. Remove the link (or run from the real project) and run this again.`
+          : `Error: Failed to write to config file: ${e.message}`);
+        return;
       }
     }
-    if (hadComments) {
-      console.warn('Note: inline comments were stripped (this tool writes plain JSON). Every key stays documented in platform-configs/.coalhearth.json.');
+    const lockDir = path.dirname(lockTarget);
+    if (!fs.existsSync(lockDir)) {
+      for (let d = lockDir; !fs.existsSync(d); d = path.dirname(d)) madeDirs.unshift(d);
+      try {
+        fs.mkdirSync(lockDir, { recursive: true });
+      } catch (e) {
+        removeMadeDirs();
+        process.exitCode = 1;
+        console.error(`Error: Failed to write to config file: ${e.message}`);
+        return;
+      }
     }
-    console.log(`Successfully updated configuration in: ${writePath}`);
-    console.log(JSON.stringify(cfg, null, 2));
-  } catch (e) {
-    if (e instanceof ReadOnlyRefused) {
+    const taken = takeConfigLock(lockTarget);
+    if (!taken.lock) {
+      removeMadeDirs();
+      process.exitCode = 1;
+      console.error(taken.why === 'not ours'
+        ? `Error: ${lockTarget}.lock is not a lock file this command made. Nothing was written. Look at it, move it away if nothing needs it, and run this again.`
+        : taken.why === 'held'
+        ? `Error: another run of this command is writing ${writePath} (its lock is ${lockTarget}.lock). Nothing was written. Wait for it to end and run this again; if no other run is going, the lock counts as dead one minute after it was made.`
+        : `Error: could not make the lock file ${lockTarget}.lock (${taken.why}). Nothing was written.`);
+      return;
+    }
+    lock = taken.lock;
+    readPath = isGlobal ? globalConfigPath() : projectConfigPath(process.cwd());
+    readIsLegacy = !isGlobal && legacyPaths.includes(readPath);
+    const again = isGlobal ? readPath : (readIsLegacy ? projectConfigCandidates(process.cwd())[0] : readPath);
+    // The resolved target is compared as well, after the lock is taken: a link that now leads elsewhere means the lock covers the wrong file.
+    let nowTarget = lockTarget;
+    if (isGlobal) { try { nowTarget = resolveGlobalTarget(writePath); } catch { nowTarget = null; } }
+    if (again !== writePath || nowTarget !== lockTarget) {
+      lock.release();
+      lock = null;
+      writePath = again;
+      if (attempt >= 2) {
+        removeMadeDirs();
+        process.exitCode = 1;
+        console.error(`Error: the config moved three times while this run was starting. Nothing was written. Run this again.`);
+        return;
+      }
+    }
+  }
+  let wroteAny = false;
+  const runLocked = () => {
+    let cfg = {};
+    let hadComments = false;
+    let malformed = null; // why the file is not a config, in words, or null
+    // An earlier backup is looked for before this run writes anything, so a backup this run makes is never counted as earlier.
+    const earlierBak = readIsLegacy && presence(readPath + '.bak') === 'present';
+    // Read once via try/catch (no existsSync precheck) so there is no check-to-use gap.
+    // The decoder takes a UTF-8 mark off, and refuses what is not UTF-8 text.
+    // CWK-137 (R14): the read is bounded and, for the PROJECT config, contained. This is a WRITER, so anything that is
+    // present but cannot be read safely (an over-bound file, a FIFO or device, a link out of the project, a denied
+    // read) is a loud refusal -- never "absent", which would overwrite the one copy of a file the user wrote. The
+    // global layer keeps following links (a dotfile manager's symlink is legitimate there) but is still bounded.
+    const readRoot = isGlobal ? null : projectRoot;
+    const readFrom = isGlobal ? lockTarget : readPath; // the file the lock covers, also when a link is turned during the run
+    const got = readRepoBytesWithIdentity(readFrom, readRoot, MAX_CONFIG_BYTES);
+    let rawConfig = null;
+    let rawBytes = null;
+    if (got.bytes !== null) {
+      const decoded = decodeText(got.bytes, MAX_CONFIG_BYTES);
+      if (decoded.why !== null) {
+        process.exitCode = 1;
+        if (NOT_TEXT[decoded.why]) console.error(`Error: the existing config ${readPath} is not UTF-8 text: ${NOT_TEXT[decoded.why]} -- save it as UTF-8 text with no NUL byte in it, or move it away to start a new config, and re-run; nothing was written.`);
+        else sayUnreadable(readPath, decoded.why);
+        return;
+      }
+      rawBytes = got.bytes;
+      rawConfig = decoded.text;
+    } else if (got.why !== 'absent') {
+      process.exitCode = 1;
+      if (got.why === 'changed') sayChanged(readPath);
+      else if (got.why === 'dir') console.error(`Error: ${readPath} is a folder, not a config file -- remove or rename that folder and re-run; nothing was written.`);
+      else sayUnreadable(readPath, got.why);
+      return;
+    }
+    // r29mq F3 (the reviewer's bounce): every target the run would write is checked before the FIRST write of the run. The config itself is written
+    // on every run, so a read-only config refuses HERE, before the malformed branch can write its .bak and before any temp exists. A valid read-only
+    // config refuses the same way it always did, only earlier. The backup's own check stays where the backup is written (writeRepoFile).
+    // r29sm: the global target is resolved here, once, and the check runs on it, the same path the write and the backup use. A link
+    // followed to a read-only file refuses before any .bak is written beside the link. A link that cannot be resolved refuses too, by name.
+    let globalTarget = null;
+    try {
+      if (isGlobal) globalTarget = lockTarget; // the target the lock covers, resolved once (lock step, after its recheck)
+      refuseIfReadOnly(globalTarget !== null ? globalTarget : writePath);
+    } catch (e) {
+      if (!(e instanceof ReadOnlyRefused)) {
+        process.exitCode = 1;
+        console.error(`Error: Failed to write to config file: ${e.message}`);
+        return;
+      }
       console.error(`FAIL ${e.message}`);
       process.exitCode = 1;
       return;
     }
-    console.error(e instanceof RepoWriteRefused
-      ? `Error: refused to write the config \u2014 ${e.message}. Nothing was written. Remove the link (or run from the real project) and run this again.`
-      : `Error: Failed to write to config file: ${e.message}`);
-    process.exitCode = 1;
-    return;
+    if (rawConfig !== null) {
+      let notObject = false;
+      try {
+        hadComments = rawConfig.includes('//');
+        const parsed = parseJsonc(rawConfig); // proto-pollution-guarded parse (jsonc.mjs)
+        // CWK-120 ride-along (a): valid JSON that is not a plain object ([], "str", 42, null, true) is NEVER
+        // accepted as the config -- and this is a WRITER: the old `... ? parsed : {}` fallback treated it as
+        // an empty config and OVERWROTE the file with no backup and no notice. It takes the malformed
+        // recovery below instead (back up, rebuild from defaults, exit 1), with an accurate message.
+        if (!(parsed && typeof parsed === 'object' && !Array.isArray(parsed))) { notObject = true; throw new Error('not a JSON object'); }
+        cfg = parsed;
+      } catch (e) {
+        // Fail loud (scripts-quality.md 1): a malformed config we silently overwrite is a
+        // partial failure the user must notice -- flag the non-zero exit even though the
+        // run continues from defaults.
+        process.exitCode = 1;
+        malformed = notObject ? 'is valid JSON but not a JSON object' : 'is malformed';
+      }
+    }
+
+    for (const { entry, value } of updates) {
+      if (entry.groupKey === null) {
+        // The `language` scalar: a top-level value, never wrapped in an object.
+        cfg[entry.leafKey] = value;
+      } else {
+        // Nest without clobbering siblings: a genuine object already at the group is kept, anything else starts fresh.
+        const existing = cfg[entry.groupKey];
+        const base = existing && typeof existing === 'object' && !Array.isArray(existing) ? existing : {};
+        cfg[entry.groupKey] = { ...base, [entry.leafKey]: value };
+      }
+    }
+    if (!lock.held()) {
+      process.exitCode = 1;
+      console.error(`Error: this run's lock on ${writePath} was taken over. Nothing was written. Run this again.`);
+      return;
+    }
+    // Before the first write, the backup included: an editor does not take our lock, so the bytes this run holds are compared with the bytes there now. A file
+    // that appeared, went away or differs refuses. A migration also asks that its new home is still empty. What lands after this is seen by the move's own compare.
+    const same = (p, bytes) => {
+      const now = readRepoBytesWithIdentity(p, readRoot, MAX_CONFIG_BYTES);
+      return bytes === null ? now.why === 'absent' : now.bytes !== null && now.bytes.equals(bytes);
+    };
+    const moved = !same(readFrom, rawBytes) ? readPath : (writePath !== readPath && !same(writePath, null) ? writePath : null);
+    if (moved !== null) {
+      process.exitCode = 1;
+      sayChanged(moved);
+      return;
+    }
+    // A legacy file is not copied here: the migration below moves it aside, these bytes included, and warns just before that move.
+    if (malformed !== null && !readIsLegacy) {
+      const bak = readFrom + '.bak'; // beside the file that is rewritten: with --global, the file the link leads to
+      try {
+        const replaced = presence(bak) === 'present' && !same(bak, rawBytes) ? ' (replaced an earlier backup)' : '';
+        writeRepoFile(bak, rawBytes, readRoot, existingMode(readFrom)); // the bytes already read: never copyFileSync, which follows a link planted at the .bak; the backup keeps the permissions of the file it copies
+        console.warn(`Warning: existing config ${malformed} \u2014 backed it up to ${bak}${replaced} and rebuilding.`);
+      } catch (bakErr) {
+        // A read-only backup is refused by name, and nothing was written (the config itself is not written past this point).
+        if (bakErr instanceof ReadOnlyRefused) { console.error(`FAIL ${bakErr.message}`); return; }
+        // NEVER write when the backup did not land -- the original is the only copy of a
+        // file the user wrote. Refuse: nothing written, the original stays byte-exact, exit 1, and the message says what
+        // happened and what to do next. Keyed on the errno CODE, never its message.
+        console.error(`Error: existing config ${malformed}, and it could not be backed up to ${bak} (${(bakErr && bakErr.code) || 'error'}) \u2014 nothing was written and ${readPath} is untouched. Remove or rename ${bak} (it may be a directory), or free the space/permission it needs, then run again.`);
+        return;
+      }
+    }
+    try {
+      const out = JSON.stringify(cfg, null, 2) + '\n';
+      // r29mq Z: every target is checked BEFORE the first write. A read-only earlier backup refuses the run here, so the new home is not written
+      // first and the move at the end is never left to fail after it (the BB-533 order, with the 0444 refusal).
+      if (readIsLegacy && writePath !== readPath) refuseIfReadOnly(readPath + '.bak');
+      if (isGlobal) {
+        // The user's own home config: a link to it (a dotfile manager's) is followed on purpose, so the write goes to the RESOLVED target,
+        // as a temp renamed over it. writeRepoFile checks that target for read-only before the folder or the temp exists. No root is
+        // passed, so there is no containment check: the global file is the user's own, wherever its link points.
+        writeRepoFile(globalTarget, out, null, existingMode(globalTarget)); // the replacement keeps the mode of the file it replaces (r29sm)
+      } else {
+        // The config keeps the permissions of the file it rewrites; a move from the old name adds owner-write, so a read-only old config does not make the new one read-only.
+        const mode = existingMode(readFrom);
+        writeRepoFile(writePath, out, projectRoot, mode === null ? null : mode | 0o200); // CWK-137: realpath-and-contain, then a temp replaced into place
+      }
+      wroteAny = true;
+      // BB-533: the legacy file is moved aside once the new home is written. The git probe runs before the move and only chooses the
+      // extra line. A null snapshot means the legacy path gave no bytes to compare with, so nothing is moved.
+      if (readIsLegacy && writePath !== readPath) {
+        if (rawBytes === null) {
+          process.exitCode = 1;
+          console.error(`Error: ${readPath} gave no bytes to check, so nothing was moved. The new config at ${writePath} is written; check ${readPath} by hand.`);
+        } else {
+          const tracking = gitTracks(readPath, projectRoot);
+          // The earlier-backup check was taken before this run wrote anything (stated limit: a backup another process creates in the window is not seen).
+          if (malformed !== null) console.warn(`Warning: existing config ${malformed} — the new config is built from defaults, and the old file is kept as ${readPath}.bak.`);
+          moveLegacyAside(readPath, writePath, projectRoot, rawBytes, tracking, earlierBak);
+        }
+      }
+      lock.release();
+      if (hadComments) {
+        console.warn('Note: inline comments were stripped (this tool writes plain JSON). Every key stays documented in platform-configs/.coalhearth.json.');
+      }
+      console.log(process.exitCode ? `Wrote the config to ${writePath}, but something above needs your attention (this run ends with exit code ${process.exitCode}).` : `Successfully updated configuration in: ${writePath}`);
+      console.log(JSON.stringify(cfg, null, 2));
+    } catch (e) {
+      if (e instanceof ReadOnlyRefused) {
+        console.error(`FAIL ${e.message}`);
+        process.exitCode = 1;
+        return;
+      }
+      console.error(e instanceof RepoWriteRefused
+        ? `Error: refused to write the config \u2014 ${e.message}. Nothing was written. Remove the link (or run from the real project) and run this again.`
+        : `Error: Failed to write to config file: ${e.message}`);
+      process.exitCode = 1;
+      return;
+    }
+
+  };
+  try {
+    runLocked();
+  } finally {
+    lock.release();
+    if (!wroteAny) removeMadeDirs();
   }
 }
 

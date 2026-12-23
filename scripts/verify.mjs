@@ -372,7 +372,7 @@ try {
   // the set cannot rot the day that order changes. UNCHANGED by CWK-079 (already derived,
   // not disk-listed) -- the defect this port closes was ignoredRoots, not agentHomes.
   const agentHomes = new Set();
-  for (const c of projectConfigCandidates(repo, os.homedir())) {
+  for (const c of projectConfigCandidates(repo)) {
     const r = path.relative(repo, c).split(path.sep).join('/');
     if (!r || r.startsWith('..') || path.isAbsolute(r) || !r.includes('/')) continue;
     const first = r.split('/')[0];

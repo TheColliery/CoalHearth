@@ -49,9 +49,10 @@ export function readRepoBytesWithIdentity(file, root, maxBytes) {
       if (n === 0) break;
       got += n;
     }
+    if (got !== size) return none('changed'); // fewer bytes than the file had when it was opened: not the whole file, so not an answer
     // the identity keeps the Number form the callers compare with their own lstat (configure.mjs), so only the compare above is bigint
     const identity = { dev: Number(st.dev), ino: Number(st.ino), size, mtimeMs: Number(st.mtimeMs) };
-    return { bytes: got === size ? buf : buf.subarray(0, got), why: null, identity };
+    return { bytes: buf, why: null, identity };
   } catch (e) {
     const code = e && e.code;
     return none(code === 'EACCES' || code === 'EPERM' ? 'denied' : code === 'ENOENT' ? 'absent' : 'error');

@@ -23,6 +23,7 @@ const REFUSAL_TAIL = ': read-only; nothing was written -- make the file writable
 function makeWritable(p) {
   let st;
   try { st = fs.lstatSync(p); } catch { return; }
+  if (st.isSymbolicLink()) return; // chmod follows a link: its target is made writable where it stands
   if (st.isDirectory()) for (const e of fs.readdirSync(p)) makeWritable(path.join(p, e));
   try { fs.chmodSync(p, st.isDirectory() ? 0o755 : 0o644); } catch { /* best-effort */ }
 }
@@ -142,4 +143,64 @@ test('a target that cannot be inspected is refused with advice about the file, n
   const advice = caught.message.split(bad).join('');
   assert.ok(advice.length < caught.message.length, 'the message carries the path it names');
   assert.doesNotMatch(advice, /folder|directory/i, 'the advice names the file, not a folder');
+});
+
+// A project config keeps the permission bits of the file it rewrites, and its backup keeps them too.
+// Permission bits are not stored on Windows, so these legs skip by name there.
+const MODE_SKIP = 'permission bits are not stored on Windows, so the mode is not exercised here';
+const modeOf = (file) => fs.statSync(file).mode & 0o777;
+
+test('a malformed project config at 0600 leaves its backup at 0600', (t) => {
+  if (process.platform === 'win32') return t.skip(MODE_SKIP);
+  const dir = project(t);
+  const home = path.join(dir, 'home');
+  fs.mkdirSync(home);
+  const file = path.join(dir, '.claude', 'coal', 'coalhearth.json');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, '{"language": ');
+  fs.chmodSync(file, 0o600);
+  const r = run(dir, home, ['--language', 'auto']);
+  assert.equal(r.status, 1, r.out); // a run that rebuilds a malformed config ends with 1
+  assert.equal(modeOf(file + '.bak'), 0o600, 'the backup keeps 0600');
+});
+
+test('a good project config at 0600 is still 0600 after a run', (t) => {
+  if (process.platform === 'win32') return t.skip(MODE_SKIP);
+  const dir = project(t);
+  const home = path.join(dir, 'home');
+  fs.mkdirSync(home);
+  const file = path.join(dir, '.claude', 'coal', 'coalhearth.json');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, '{"language":"th"}\n');
+  fs.chmodSync(file, 0o600);
+  const r = run(dir, home, ['--language', 'auto']);
+  assert.equal(r.status, 0, r.out);
+  assert.equal(modeOf(file), 0o600, 'the rewritten config keeps 0600');
+});
+
+test('an old config at 0600 moved to the new name is 0600 there', (t) => {
+  if (process.platform === 'win32') return t.skip(MODE_SKIP);
+  const dir = project(t);
+  const home = path.join(dir, 'home');
+  fs.mkdirSync(home);
+  const legacy = path.join(dir, '.coalhearth.json');
+  fs.writeFileSync(legacy, LEGACY_TEXT);
+  fs.chmodSync(legacy, 0o600);
+  const r = run(dir, home, ['--language', 'auto']);
+  assert.equal(r.status, 0, r.out);
+  assert.equal(modeOf(path.join(dir, '.claude', 'coal', 'coalhearth.json')), 0o600, 'the new config keeps 0600');
+});
+
+test('an old config at 0400 moved to the new name is one its owner can write', (t) => {
+  if (process.platform === 'win32') return t.skip(MODE_SKIP);
+  const dir = project(t);
+  const home = path.join(dir, 'home');
+  fs.mkdirSync(home);
+  const legacy = path.join(dir, '.coalhearth.json');
+  fs.writeFileSync(legacy, LEGACY_TEXT);
+  fs.chmodSync(legacy, 0o400);
+  const r = run(dir, home, ['--language', 'auto']);
+  assert.equal(r.status, 0, r.out);
+  const now = modeOf(path.join(dir, '.claude', 'coal', 'coalhearth.json'));
+  assert.equal(now & 0o200, 0o200, 'the owner can write the new config (mode ' + now.toString(8) + ')');
 });

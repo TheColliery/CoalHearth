@@ -166,7 +166,7 @@ export const DEFAULT_SURFACE_PLAN = [
     why: 'a path inside CODE is exercised by the tests; a path inside a COMMENT is exercised by nothing at all — adopted per CWK-090 fix 3, main\'s ruling against this room\'s own r30 finding' },
   { kind: 'comments', root: 'bin', dir: true, ext: /^(?!.*\.test\.js$).*\.js$/,
     why: 'same class as the scripts/ row — bin/ side; CJS per this room\'s own named divergence (node/runtime.md §3)' },
-  { kind: 'comments', root: 'lib', dir: true, ext: /^(?!.*\.test\.js$).*\.js$/,
+  { kind: 'comments', root: 'lib', dir: true, ext: /^(?!.*\.test\.js$).*\.c?js$/,
     why: 'same class as the scripts/ row — lib/ side; CJS per this room\'s own named divergence (node/runtime.md §3)' },
   { kind: 'hash-comments', root: '.githooks', dir: true,
     why: '.githooks/ and hooks/ are physically separate directories (AGENTS.md) — a glob scoped to hooks/** never reaches these' },

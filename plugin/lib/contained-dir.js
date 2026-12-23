@@ -26,11 +26,11 @@
 'use strict';
 
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 // The house read flags for a repository-named path (O_NONBLOCK: a FIFO at the name cannot block the open).
-const { REPO_READ_FLAGS, writeTempExclusive } = require('./repo-fs.js');
+const { REPO_READ_FLAGS, writeTempExclusive, isContained } = require('./repo-fs.js');
 const { findMarkedRoot } = require('./project-root.js');
+const { walkHome } = require('./user-home.js');
 
 // The default folder is the AMENDED PHOENIX #10 EXCEPTION, not a divergence (hooks-safety.md §6, row 10, amended 2026-10-04, UMB-427 ruling 1; an earlier note here called it a
 // divergence, before the amendment). The row lets a hook write under os.tmpdir() and os.homedir()/.claude/, and names a third place: a tool's own project-scoped state folder,
@@ -70,11 +70,10 @@ function isProjectMarked(dir) {
 // DECIDED 2026-07-26: the marker check comes BEFORE the home stop, deliberately: a `.git`-marked $HOME
 // (dotfiles-as-a-repo) anchors to home and the journal lands at $HOME/.claude/coalhearth, a sanctioned
 // write root and one deterministic location. The stop is "never walk ABOVE home".
-function findWorkspaceRoot(startDir, home = os.homedir()) {
+function findWorkspaceRoot(startDir, home) {
   const dir = physicalOrNull(startDir);
-  const homeAbs = physicalOrNull(home);
-  if (!dir || !homeAbs) return null;
-  return findMarkedRoot(dir, homeAbs, isProjectMarked) || (isProjectMarked(dir) ? dir : null);
+  if (!dir) return null;
+  return findMarkedRoot(dir, walkHome(home, dir), isProjectMarked) || (isProjectMarked(dir) ? dir : null);
 }
 
 // Legacy-phantom self-clean (hooks-safety.md §8, "self-clean its own stray state on
@@ -257,8 +256,7 @@ function containedOutputDir(configured, root) {
   for (const dir of wanted) {
     const candidate = path.resolve(rootAbs, dir);
     // Lexical pre-check: reject `..` / absolute escapes BEFORE creating anything.
-    const lex = path.relative(rootAbs, candidate);
-    if (lex.startsWith('..') || path.isAbsolute(lex)) continue;
+    if (!isContained(candidate, rootAbs)) continue;
     // Physical check BEFORE mkdir (audit 2026-07-02 L3): a lexically-inside dir
     // symlinked outside still LOOKS contained. Verify the RESOLVED path is inside
     // root *before* creating anything, so an escaping candidate never leaks an
@@ -280,8 +278,7 @@ function containedOutputDir(configured, root) {
     } catch (_) {
       continue; // root has no physical path -> fail-closed
     }
-    const rel = path.relative(realRoot, realCandidate);
-    if (rel.startsWith('..') || path.isAbsolute(rel)) continue; // escapes -> skip
+    if (!isContained(realCandidate, realRoot)) continue; // escapes -> skip
     // 05a FIXBACK 1 (HIGH-1): the amended row 10 asks for a candidate that is the owned folder ITSELF, not merely one inside the project root. The default folder is pinned to its
     // literal location the way ResumeEngine.sweepOrphans pins scratch and worktrees: a link planted at it (or at `.claude` above it) and aimed at another directory of the project
     // resolves elsewhere, so it is refused here, before mkdir, and the loop falls through to null. Only the candidate is canonicalised, never the expectation; a differently cased

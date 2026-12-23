@@ -40,10 +40,10 @@ export const DIST_DOCS = [{ src: path.join('plugin-src', 'README.md'), dst: 'REA
 // TEXT_EXTS grounded in what actually ships: every extension found under
 // DIST_ITEMS today (bin/lib/hooks .js — CJS throughout, per node/runtime.md §3;
 // commands/*.md; config/schema.json, hooks/hooks.json, .claude-plugin/plugin.json).
-// No .mjs/.cjs ships under DIST_ITEMS in this room. Non-text/unlisted extensions
+// .cjs ships under DIST_ITEMS (lib/read-text.cjs); no .mjs does. Non-text/unlisted extensions
 // stay strict byte-compare — the mechanism must not silently normalize a future
 // binary asset.
-const TEXT_EXTS = new Set(['.js', '.json', '.md']);
+const TEXT_EXTS = new Set(['.js', '.cjs', '.json', '.md']);
 
 // Byte-compare two files, EOL-agnostic on TEXT_EXTS only (board #47's
 // `.gitattributes` eol=lf conform can still leave a stale core.autocrlf checkout

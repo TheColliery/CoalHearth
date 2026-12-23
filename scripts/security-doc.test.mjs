@@ -18,6 +18,7 @@ const WINDOWS = [
   ['the atomic journal write used by markResumed and the quarantine (lib/handoff-journal.js)', ['atomicWriteJournal'], 'rename'],
   ['the resumed-mark write under the lock (lib/resume-engine.js)', ['markResumed'], 'written'],
   ['the journal lock: create, release and the stale steal by name (lib/handoff-journal.js)', ['_acquireLock'], 'steal'],
+  ['the configure lock: create, release and the removal of one left behind, by name (scripts/lib/config-lock.mjs)', ['configure.mjs', '<file>.lock'], 'removal'],
   ['the ENOSPC prune: a stat, then an unlink by name (lib/handoff-journal.js)', ['_pruneOldLogs'], 'unlink'],
   ['the orphan sweep: its deletes, guarded by the registry trustedArtifacts reads (lib/resume-engine.js)', ['sweepOrphans', 'trustedArtifacts'], 'delete'],
   ['the construction mkdir of the journal folder and its re-check (lib/contained-dir.js)', ['containedOutputDir'], 'mkdir'],

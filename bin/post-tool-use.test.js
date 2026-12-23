@@ -826,3 +826,22 @@ for (const [label, hook] of [['bin', HOOK], ['plugin/bin', PLUGIN_HOOK]]) {
     assert.strictEqual(journalData(root).inFlightAgents[0].outcome, 'y');
   });
 }
+
+for (const [label, homeOf] of [
+  ['with no home folder', () => 'relhome'],
+  ['with a home folder that does not exist', (dir) => path.join(dir, 'not-there')],
+]) {
+  test(`${label}: a step is recorded in a folder that has a .git`, () => {
+    const cwd = mkProject();
+    const parent = mk();
+    try {
+      const r = run(cwd, homeOf(parent));
+      assert.strictEqual(r.status, 0);
+      assert.strictEqual(r.stderr, '');
+      assert.ok(fs.existsSync(path.join(cwd, '.claude', 'coalhearth', 'session_handoff.json')), 'the journal is written');
+    } finally {
+      fs.rmSync(cwd, { recursive: true, force: true });
+      fs.rmSync(parent, { recursive: true, force: true });
+    }
+  });
+}

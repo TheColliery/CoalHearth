@@ -6,14 +6,15 @@
 // Pure + node built-ins only (fs, path, os).
 import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
 import { createRequire } from 'node:module';
 import { parseJsonc } from './jsonc.mjs';
 import projectRoot from '../../lib/project-root.js';
 import oneLineModule from '../../lib/one-line.js';
 import containedDir from '../../lib/contained-dir.js';
+import userHomeModule from '../../lib/user-home.js';
 
 const { oneLine } = oneLineModule;
+const { userHome, walkHome } = userHomeModule;
 const { findWorkspaceRoot, isProjectMarked } = containedDir;
 
 const { physical, isInside, findMarkedRoot } = projectRoot;
@@ -22,12 +23,15 @@ export { physical };
 // CWK-137 (R14): the ONE implementation of the bounded read is the shipped CJS lib/repo-fs.js -- required, never copied.
 const { readRepoText, MAX_CONFIG_BYTES } = createRequire(import.meta.url)('../../lib/repo-fs.js');
 
-export function claudeBaseDir(home = os.homedir()) {
-  const c = process.env.CLAUDE_CONFIG_DIR;
-  return (c && c.split(',')[0].trim()) || path.join(home, '.claude');
+export function claudeBaseDir(home = userHome()) {
+  const c = (process.env.CLAUDE_CONFIG_DIR || '').split(',')[0].trim();
+  if (path.isAbsolute(c)) return c;
+  const h = userHome(home);
+  return h && path.join(h, '.claude');
 }
-export function globalConfigPath(home = os.homedir()) {
-  return path.join(claudeBaseDir(home), '.coalhearth.json');
+export function globalConfigPath(home = userHome()) {
+  const base = claudeBaseDir(home);
+  return base && path.join(base, '.coalhearth.json');
 }
 
 // Root markers a project can be anchored by. `.git` + the legacy `.coalhearth.json`
@@ -69,12 +73,14 @@ function isMarker(dir, marker) {
 }
 const hasRootMarker = (dir) => ROOT_MARKERS.some((m) => isMarker(dir, m));
 // The same walk the hooks use (lib/project-root.js), so the CLI writes where they read.
-export function findProjectRoot(startDir = process.cwd(), home = os.homedir()) {
-  return findMarkedRoot(startDir, home, hasRootMarker) || startDir;
+export function findProjectRoot(startDir = process.cwd(), home = userHome()) {
+  return findMarkedRoot(startDir, walkHome(home, startDir), hasRootMarker) || startDir;
 }
 
 // Mirrors lib/load-config.js 1:1 (see its comment).
 function notReadLine(cwd, home, root, canonicalPath) {
+  const known = userHome(home);
+  home = walkHome(home, cwd);
   const dir = physical(cwd);
   if (isInside(dir, physical(home))) return null;
   const old = findMarkedRoot(cwd, home, hasRootMarker, true);
@@ -87,7 +93,9 @@ function notReadLine(cwd, home, root, canonicalPath) {
   // A folder with a .git that the runner does not own is passed over: the notice says so rather than asking for git init.
   const gitAt = (dir) => fs.existsSync(path.join(dir, '.git'));
   // A home that is the top folder of a disk is no home (lib/project-root.js isInside), so the outside wording says why.
-  const outside = path.dirname(physical(home)) === physical(home)
+  const outside = !known
+    ? ' is not counted as inside your home folder, because no home folder is known'
+    : path.dirname(physical(home)) === physical(home)
     ? ' is not counted as inside your home folder, which is the top folder of the disk'
     : ' is outside your home folder';
   const line = moved
@@ -136,7 +144,7 @@ function notReadLine(cwd, home, root, canonicalPath) {
 // multiple platform-specific entry points; ownDir is a caller-supplied parameter here
 // too, for the same reason).
 const AGENT_DIR_ORDER = ['.claude', '.agents', '.gemini'];
-export function projectConfigCandidates(cwd = process.cwd(), home = os.homedir(), ownDir) {
+export function projectConfigCandidates(cwd = process.cwd(), home = userHome(), ownDir) {
   const root = findProjectRoot(cwd, home);
   const order = ownDir && AGENT_DIR_ORDER.includes(ownDir)
     ? [ownDir, ...AGENT_DIR_ORDER.filter((d) => d !== ownDir)]
@@ -156,7 +164,7 @@ function resolveProjectConfig(cwd, home, ownDir) {
   const found = candidates.find((c) => isFile(c) && !isGlobalConfig(c, home)) || null; // CWK-127: a file, never a directory
   return { candidates, found };
 }
-export function projectConfigPath(cwd = process.cwd(), home = os.homedir(), ownDir) {
+export function projectConfigPath(cwd = process.cwd(), home = userHome(), ownDir) {
   const { candidates, found } = resolveProjectConfig(cwd, home, ownDir);
   return found || candidates[0]; // nothing found anywhere -- own-dir (or .claude) is the write target
 }
@@ -176,7 +184,7 @@ function isDirectory(p) {
 export function configNotices(opts) {
   try {
     const cwd = (opts && opts.cwd) || process.cwd();
-    const home = (opts && opts.home) || os.homedir();
+    const home = userHome(opts ? opts.home : undefined);
     const ownDir = opts && opts.ownDir;
     const root = findProjectRoot(cwd, home);
     const { candidates, found } = resolveProjectConfig(cwd, home, ownDir);
@@ -190,7 +198,8 @@ export function configNotices(opts) {
     // location to move to and a project path there would send the user to the wrong place.
     const unreadable = (p, reason, canon) => 'UNREADABLE: ' + p + ' exists but is not a readable config (' + reason + '); it was skipped \u2014 canonical = ' + (canon || canonical);
     const globalPath = globalConfigPath(home);
-    const globalRead = readConfigFile(globalPath);
+    if (!globalPath) lines.push('NO HOME: the home folder is not known (HOME, or USERPROFILE on Windows, is empty or is not a full path), so your global config and the update check are off in this session');
+    const globalRead = globalPath ? readConfigFile(globalPath) : { cfg: {}, reason: null };
     if (globalRead.reason) lines.push(unreadable(globalPath, globalRead.reason, globalPath));
     let foundReason = null;
     for (const c of candidates) {
@@ -205,7 +214,7 @@ export function configNotices(opts) {
     // 08a: mirrors lib/load-config.js 1:1 (see its comment).
     if (found && !foundReason) {
       const j = readConfigFile(found, root).cfg.journal;
-      if (isGroup(j) && Object.prototype.hasOwnProperty.call(j, 'outputDirectory')) lines.push('IGNORED: ' + found + ' sets journal.outputDirectory, which only the global config (' + globalPath + ') may set; its value is not used');
+      if (isGroup(j) && Object.prototype.hasOwnProperty.call(j, 'outputDirectory')) lines.push('IGNORED: ' + found + ' sets journal.outputDirectory, which only the global config' + (globalPath ? ' (' + globalPath + ')' : '') + ' may set; its value is not used');
     }
     const known = new Set(candidates.map((c) => path.resolve(c)));
     for (const d of ['', ...AGENT_DIR_ORDER]) {
@@ -280,18 +289,29 @@ const CONSENT_GROUPS = new Set(['update', 'recovery', 'journal']);
 function isGroup(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }
 const UPDATE_MODE_LOUDNESS = { off: 0, remind: 1, ask: 2, auto: 3 };
 const SCHEMA_DEFAULT_UPDATE_MODE = 'ask';
+// A setting's word as it is meant: "off " and "OFF" are off. Not a string: null.
+const safetyWord = (v) => (typeof v === 'string' ? v.trim().toLowerCase() : null);
 function quieterUpdateMode(globalMode, projectMode) {
-  if (typeof projectMode !== 'string') return globalMode;
-  const g = typeof globalMode === 'string' ? globalMode : SCHEMA_DEFAULT_UPDATE_MODE; // R2
-  const rank = (m) => (Object.prototype.hasOwnProperty.call(UPDATE_MODE_LOUDNESS, m.toLowerCase()) ? UPDATE_MODE_LOUDNESS[m.toLowerCase()] : UPDATE_MODE_LOUDNESS.auto);
-  return rank(projectMode) < rank(g) ? projectMode : g;
+  const project = safetyWord(projectMode);
+  const g = safetyWord(globalMode);
+  if (project === null) return g === null ? globalMode : g; // project didn't touch it -> nothing to clamp
+  const rank = (m) => (Object.prototype.hasOwnProperty.call(UPDATE_MODE_LOUDNESS, m) ? UPDATE_MODE_LOUDNESS[m] : UPDATE_MODE_LOUDNESS.auto);
+  const base = g === null ? SCHEMA_DEFAULT_UPDATE_MODE : g; // R2
+  return rank(project) < rank(base) ? project : base;
 }
 
 const SCHEMA_DEFAULT_AUTO_INJECT = true;
+// true, false, or the same two words in quotes; anything else is not a value: undefined.
+function yesNo(v) {
+  const word = safetyWord(v);
+  if (v === false || word === 'false') return false;
+  return v === true || word === 'true' ? true : undefined;
+}
 function quieterAutoInjectPrompt(globalValue, projectValue) {
-  if (typeof projectValue !== 'boolean') return globalValue;
-  const g = typeof globalValue === 'boolean' ? globalValue : SCHEMA_DEFAULT_AUTO_INJECT; // R2
-  return g && projectValue;
+  const g = yesNo(globalValue);
+  const project = yesNo(projectValue);
+  if (project === undefined) return g;
+  return (g === undefined ? SCHEMA_DEFAULT_AUTO_INJECT : g) && project; // R2
 }
 
 // Shallow-per-group merge: project group overwrites global group key-by-key. ownDir =
@@ -319,8 +339,9 @@ function quieterAutoInjectPrompt(globalValue, projectValue) {
 // part of that disagreement -- it still yields a FRESH per-key copy of whichever real group
 // remains, preserving the immutability guarantee (never hand back a shared reference into
 // `global`/`project`).
-export function loadMergedConfig({ cwd = process.cwd(), home = os.homedir(), ownDir } = {}) {
-  const global = readJsonc(globalConfigPath(home));
+export function loadMergedConfig({ cwd = process.cwd(), home = userHome(), ownDir } = {}) {
+  const globalPath = globalConfigPath(home);
+  const global = globalPath ? readJsonc(globalPath) : {};
   const project = readJsonc(projectConfigPath(cwd, home, ownDir), findProjectRoot(cwd, home));
   const merged = {};
   for (const key of new Set([...Object.keys(global), ...Object.keys(project)])) {
@@ -353,7 +374,7 @@ export function loadMergedConfig({ cwd = process.cwd(), home = os.homedir(), own
   if (isGroup(merged.recovery)) {
     const g = global.recovery && global.recovery.autoInjectPrompt;
     const p = project.recovery && project.recovery.autoInjectPrompt;
-    if (typeof g === 'boolean' || typeof p === 'boolean') merged.recovery.autoInjectPrompt = quieterAutoInjectPrompt(g, p);
+    if (yesNo(g) !== undefined || yesNo(p) !== undefined) merged.recovery.autoInjectPrompt = quieterAutoInjectPrompt(g, p);
   }
   clampOutputDirectory(merged, global, project);
   return merged;
