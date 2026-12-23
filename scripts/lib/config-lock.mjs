@@ -51,7 +51,7 @@ export function takeConfigLock(target, { waitMs = WAIT_MS } = {}) {
       continue;
     }
     try {
-      fs.writeSync(fd, token);
+      for (let at = 0; at < token.length;) at += fs.writeSync(fd, token.slice(at)); // one call may write only a part
       fs.closeSync(fd); // some disks report a failed write only here
     } catch (e) {
       try { fs.closeSync(fd); } catch { /* closed already */ }

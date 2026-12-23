@@ -108,17 +108,16 @@ function presence(p) {
   }
 }
 // The global config is the user's own home file, and a link to it is followed on purpose. An existing target resolves by realpath.
-// A dangling link, or an absent file, resolves to where the write lands today: the link's own target, or the path itself.
-function resolveGlobalTarget(p) {
+// What is not there yet resolves to the place it will be made in: every folder above it resolved, and a link to nothing followed to where it leads.
+function resolveGlobalTarget(p, hops = 0) {
   try { return fs.realpathSync.native(p); } catch (e) { if (!e || e.code !== 'ENOENT') throw e; }
-  let cur = p;
-  for (let hops = 0; hops < 40; hops++) {
-    let st;
-    try { st = fs.lstatSync(cur); } catch { return cur; } // nothing at cur: the write creates it here
-    if (!st.isSymbolicLink()) return cur;
-    cur = path.resolve(path.dirname(cur), fs.readlinkSync(cur));
-  }
-  throw new Error(`too many links to resolve ${p}`);
+  if (hops > 40) throw new Error(`too many links to resolve ${p}`);
+  const parent = path.dirname(p);
+  if (parent === p) return p;
+  const here = path.join(resolveGlobalTarget(parent, hops), path.basename(p));
+  let to;
+  try { to = fs.readlinkSync(here); } catch { return here; } // not a link: nothing is there, and the write creates it here
+  return resolveGlobalTarget(path.resolve(path.dirname(here), to), hops + 1);
 }
 // The mode of the file a rename is about to replace, or null when there is none yet. The replacement takes these bits (writeRepoFile).
 function existingMode(p) {
@@ -502,7 +501,7 @@ function main() {
     }
     // A legacy file is not copied here: the migration below moves it aside, these bytes included, and warns just before that move.
     if (malformed !== null && !readIsLegacy) {
-      const bak = readPath + '.bak';
+      const bak = readFrom + '.bak'; // beside the file that is rewritten: with --global, the file the link leads to
       try {
         const replaced = presence(bak) === 'present' && !same(bak, rawBytes) ? ' (replaced an earlier backup)' : '';
         writeRepoFile(bak, rawBytes, readRoot); // the bytes already read: never copyFileSync, which follows a link planted at the .bak

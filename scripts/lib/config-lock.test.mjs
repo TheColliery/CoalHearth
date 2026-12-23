@@ -11,6 +11,10 @@ function sandbox(t) {
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   return path.join(dir, 'coalhearth.json');
 }
+// A folder link needs no privilege on Windows, but a volume may still refuse one: then the cell skips and says so.
+function linkFolder(t, target, link) {
+  try { fs.symlinkSync(target, link, 'junction'); return true; } catch (e) { t.skip(`this volume cannot make a folder link (${e.code})`); return false; }
+}
 
 test('a lock is taken, and released by its own holder, leaving no file', (t) => {
   const target = sandbox(t);
@@ -144,7 +148,7 @@ test('a file longer than any lock text is kept, whatever its age, and the take s
 
 test('a link at the lock name that leads nowhere is refused and kept', (t) => {
   const target = sandbox(t);
-  fs.symlinkSync(path.join(path.dirname(target), 'not-there'), target + '.lock', 'junction');
+  if (!linkFolder(t, path.join(path.dirname(target), 'not-there'), target + '.lock')) return;
   const taken = takeConfigLock(target, { waitMs: 0 });
   assert.equal(taken.lock, undefined);
   assert.ok(fs.lstatSync(target + '.lock').isSymbolicLink(), 'the link is left as it was');
@@ -163,4 +167,19 @@ test('a lock whose close reports a failed write is removed, and the code is retu
   }
   assert.equal(taken.why, 'EDQUOT');
   assert.ok(!fs.existsSync(target + '.lock'), 'no lock file is left');
+});
+
+test('a lock text written in parts is written whole', (t) => {
+  const target = sandbox(t);
+  const realWrite = fs.writeSync;
+  fs.writeSync = (fd, text) => realWrite(fd, text.slice(0, 5));
+  let taken;
+  try {
+    taken = takeConfigLock(target, { waitMs: 0 });
+  } finally {
+    fs.writeSync = realWrite;
+  }
+  assert.equal(taken.lock.held(), true);
+  taken.lock.release();
+  assert.ok(!fs.existsSync(target + '.lock'), 'released, and no lock file is left');
 });
