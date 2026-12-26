@@ -2,6 +2,15 @@
 
 All notable changes to CoalHearth are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow SemVer (the canonical version lives in `.claude-plugin/plugin.json`).
 
+## [2.9.6] - 2026-12-26
+
+The update command says where to check for a new version
+
+The plugin dist changes in `commands/update.md`, and in the plugin's README and manifests (`.claude-plugin/plugin.json`, `plugin.json`). There is no `### Added` entry, so this is a PATCH release.
+
+### Security
+- **The update command says where to check for a new version.** Step 1 now reads the newest published version from the repository's GitHub releases page or API. If only git is available, the command changes to your home folder first and only if that change worked, runs git there; its step says never to run git from the folder of the project you are working in. The newest version is compared with the version in the installed plugin's own `.claude-plugin/plugin.json`, never with the project's copy. Update with `claude plugin update coalhearth@coalhearth`. — test: `scripts/update-command.test.mjs`
+
 ## [2.9.5] - 2026-12-23
 
 Every resolved subagent is named, and configure runs take turns

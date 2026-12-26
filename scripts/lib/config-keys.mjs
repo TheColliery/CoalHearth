@@ -157,7 +157,7 @@ export const RETIRED_KEYS = {};
 // universal rail that governs README's own surface (it names `~/.claude/.coalhearth.json` and
 // the full own-dir → `.claude` → `.agents` → `.gemini` → legacy order), and a rail governs the
 // surface it CLAIMS to govern, never a different file. **THAT ONE LINE IS FIXED (AL-6,
-// owner-signed) — `commands/update.md:9` now points at README's Configure section instead of
+// owner-signed) — `commands/update.md:10` now points at README's Configure section instead of
 // naming the bare file, and a fresh sweep of every `commands/*.md` + shipped root doc found no
 // sibling of the same shape.** So the exemplar's checker would find ZERO qualifying lines here
 // today, not one — a smaller, not a stronger, case for porting it. Still not ported: a checker
