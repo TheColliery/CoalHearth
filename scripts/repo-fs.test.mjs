@@ -135,3 +135,13 @@ test('off Windows a refused rename is not tried again, whatever the code', (t) =
   assert.throws(() => writeRepoFile(target, 'new\n', dir), (e) => e.code === 'EPERM');
   assert.equal(other.count(), 1);
 });
+
+test('on Windows a target made read-only in the refused moment is refused by name before the new try', (t) => {
+  const dir = sandbox(t);
+  const target = path.join(dir, 'config.json');
+  fs.writeFileSync(target, 'old\n');
+  t.after(() => { try { fs.chmodSync(target, 0o644); } catch { /* gone */ } });
+  asPlatform(t, 'win32', (n) => { if (n !== 1) return null; fs.chmodSync(target, 0o444); return 'EPERM'; });
+  assert.throws(() => writeRepoFile(target, 'new\n', dir), /read-only/);
+  assert.equal(fs.readFileSync(target, 'utf8'), 'old\n');
+});

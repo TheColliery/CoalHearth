@@ -147,7 +147,8 @@ function renameWithRetry(from, to, stillSame) {
 // DIVERGENCE from CoalMine 02dff20 (CWK2-069): the temp is `<target>.<random>.tmp` (writeTempExclusive): a name taken
 // by something else is a failure, never removed. The cleanup below removes only the temp this call made.
 // On Windows another process holding the target can refuse the rename for a moment: that refusal is tried again (renameWithRetry).
-// `stillSame`, when given, is asked before each new try; false means the target moved, nothing is written, and the call returns false.
+// Before each new try the folder and the read-only bit are checked again, as before the first (both refuse by throwing), then `stillSame`, when
+// given, is asked; false means something it looks at moved, nothing is written, and the call returns false.
 export function writeRepoFile(target, content, root, mode, stillSame) {
   if (root != null) checkRepoWriteTarget(target, root);
   refuseIfReadOnly(target); // before the folder is made and before the temp exists
@@ -156,7 +157,11 @@ export function writeRepoFile(target, content, root, mode, stillSame) {
   try {
     temp = writeTempExclusive(target, content);
     if (mode !== undefined && mode !== null) fs.chmodSync(temp, mode);
-    const replaced = renameWithRetry(temp, target, stillSame);
+    const replaced = renameWithRetry(temp, target, () => {
+      if (root != null) checkRepoWriteTarget(target, root);
+      refuseIfReadOnly(target);
+      return !stillSame || stillSame();
+    });
     if (replaced) temp = null; // the rename moved the temp: there is nothing left to remove
     return replaced;
   } finally {

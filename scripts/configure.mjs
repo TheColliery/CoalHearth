@@ -499,8 +499,22 @@ function main() {
       return bytes === null ? now.why === 'absent' : now.bytes !== null && now.bytes.equals(bytes);
     };
     const movedNow = () => (!same(readFrom, rawBytes) ? readPath : (writePath !== readPath && !same(writePath, null) ? writePath : null));
-    // The same check again before a retry of a refused rename (writeRepoFile): an editor that saves the file in that moment is seen here.
-    const sayMoved = () => { process.exitCode = 1; sayChanged(movedNow() || readPath, malformed !== null && !readIsLegacy ? ' but the backup' : ''); };
+    // A refused rename is tried again (writeRepoFile), so before each new try all that was looked at before the first is looked at once more: the backup
+    // this run wrote, this run's lock, and the files it read. The message takes what the look found, never a later read.
+    let backedUp = null; // the backup this run wrote, once it has landed
+    let stopped = null; // what the last look found: { lock: true } or { file }
+    const sayStopped = () => {
+      process.exitCode = 1;
+      const but = backedUp !== null && stopped.file !== backedUp ? ' but the backup' : '';
+      if (stopped.lock) console.error(`Error: this run's lock on ${writePath} was taken over. Nothing was written${but}. Run this again.`);
+      else sayChanged(stopped.file, but);
+    };
+    const look = () => {
+      if (backedUp !== null && !same(backedUp, rawBytes)) stopped = { file: backedUp };
+      else if (!lock.held()) stopped = { lock: true };
+      else { const file = movedNow(); stopped = file === null ? null : { file }; }
+      return stopped === null;
+    };
     const moved = movedNow();
     if (moved !== null) {
       process.exitCode = 1;
@@ -511,8 +525,18 @@ function main() {
     if (malformed !== null && !readIsLegacy) {
       const bak = readFrom + '.bak'; // beside the file that is rewritten: with --global, the file the link leads to
       try {
-        const replaced = presence(bak) === 'present' && !same(bak, rawBytes) ? ' (replaced an earlier backup)' : '';
-        writeRepoFile(bak, rawBytes, readRoot, existingMode(readFrom)); // the bytes already read: never copyFileSync, which follows a link planted at the .bak; the backup keeps the permissions of the file it copies
+        const another = () => presence(bak) === 'present' && !same(bak, rawBytes);
+        let replacedOne = another();
+        // Before a new try of this rename: the lock, and whether a backup to replace is there now. The config is looked at once the backup has landed.
+        const lookAtBackup = () => {
+          if (!lock.held()) { stopped = { lock: true }; return false; }
+          if (another()) replacedOne = true;
+          return true;
+        };
+        // the bytes already read: never copyFileSync, which follows a link planted at the .bak; the backup keeps the permissions of the file it copies
+        if (!writeRepoFile(bak, rawBytes, readRoot, existingMode(readFrom), lookAtBackup)) return sayStopped();
+        backedUp = bak;
+        const replaced = replacedOne ? ' (replaced an earlier backup)' : '';
         console.warn(`Warning: existing config ${malformed} \u2014 backed it up to ${bak}${replaced} and rebuilding.`);
       } catch (bakErr) {
         // A read-only backup is refused by name, and nothing was written (the config itself is not written past this point).
@@ -523,7 +547,8 @@ function main() {
         console.error(`Error: existing config ${malformed}, and it could not be backed up to ${bak} (${(bakErr && bakErr.code) || 'error'}) \u2014 nothing was written and ${readPath} is untouched. Remove or rename ${bak} (it may be a directory), or free the space/permission it needs, then run again.`);
         return;
       }
-      if (movedNow() !== null) return sayMoved(); // the backup's own write may have waited, so the file is looked at once more
+      const late = movedNow(); // the backup's own write may have waited, so the file is looked at once more
+      if (late !== null) { stopped = { file: late }; return sayStopped(); }
     }
     try {
       const out = JSON.stringify(cfg, null, 2) + '\n';
@@ -534,11 +559,11 @@ function main() {
         // The user's own home config: a link to it (a dotfile manager's) is followed on purpose, so the write goes to the RESOLVED target,
         // as a temp renamed over it. writeRepoFile checks that target for read-only before the folder or the temp exists. No root is
         // passed, so there is no containment check: the global file is the user's own, wherever its link points.
-        if (!writeRepoFile(globalTarget, out, null, existingMode(globalTarget), () => movedNow() === null)) return sayMoved(); // the replacement keeps the mode of the file it replaces (r29sm)
+        if (!writeRepoFile(globalTarget, out, null, existingMode(globalTarget), look)) return sayStopped(); // the replacement keeps the mode of the file it replaces
       } else {
         // The config keeps the permissions of the file it rewrites; a move from the old name adds owner-write, so a read-only old config does not make the new one read-only.
         const mode = existingMode(readFrom);
-        if (!writeRepoFile(writePath, out, projectRoot, mode === null ? null : mode | 0o200, () => movedNow() === null)) return sayMoved(); // realpath-and-contain, then a temp replaced into place
+        if (!writeRepoFile(writePath, out, projectRoot, mode === null ? null : mode | 0o200, look)) return sayStopped(); // realpath-and-contain, then a temp replaced into place
       }
       wroteAny = true;
       // BB-533: the legacy file is moved aside once the new home is written. The git probe runs before the move and only chooses the
