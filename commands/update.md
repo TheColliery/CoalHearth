@@ -2,9 +2,10 @@
 description: CoalHearth self-update — check for a newer version and offer to apply it, or set how updates are handled.
 ---
 
-Kind-1 self-update — the **agent** verifies (online), the **hook** only schedules (it never networks). If git/network is unavailable, say so and suggest updating manually later (never assume either exists).
+Kind-1 self-update — the **agent** verifies (online), the **hook** only schedules (it never networks). With no network, say so, name the update command for later, and stop; never assume git or a network exists.
 
-1. **Check.** Web-check the latest published CoalHearth tag (any means available — the GitHub releases/tags page or API; `git ls-remote --tags` works too when git exists) vs the installed `version` in `.claude-plugin/plugin.json`.
+1. **Check.** Read the newest published version from the repository's GitHub releases page or API. If only git is at hand, change to your home folder first and, only if that worked, run `git ls-remote --refs --tags --sort=-v:refname https://github.com/TheColliery/CoalHearth.git` there, in the same shell call. Never run it from the folder of the project you are working in.
+   Compare the newest `vX.Y.Z` with the `version` in the installed plugin's own `.claude-plugin/plugin.json` (the plugin's folder, never the project's).
 2. **Offer (consent-gated — the only token spend).** Newer available → OFFER `claude plugin update coalhearth@coalhearth` (then restart). Already current → say so in one line.
 3. **Cadence.** To change how updates are handled, set `update.updateMode` (`ask` | `auto` | `remind` | `off`) and `update.updateCheckDays` in your CoalHearth config — see README's Configure section for where that lives (a project's own agent-dir config is read first; the legacy `.coalhearth.json` shapes are deprecated). The hook tells only `off` from the rest: `off` silences the check entirely, while `ask`, `auto` and `remind` all behave the same today (when the check is due, the hook prints one consent-gated offer, and it does not pass the mode to the agent). A project config may only quieten `update.updateMode` (loudest to quietest: `auto`, `ask`, `remind`, `off`): the quieter of the two values wins, so a project can never re-enable a global `off`, and with no global config the default `ask` stands in for it.
 
