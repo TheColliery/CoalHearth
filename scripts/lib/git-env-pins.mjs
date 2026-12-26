@@ -15,7 +15,7 @@ import path from 'node:path';
 import { gitBlobId } from './git-env-census.mjs';
 
 export const GIT_ENV_PINS = [
-  { rel: 'scripts/lib/git-env.test.mjs', blob: '53eb64699ac51eb2b7b78ef300291b1c54c36afa', why: 'the hazard proof feeds a deliberately poisoned GIT_DIR into a sandbox to reproduce the incident' },
+  { rel: 'scripts/lib/git-env.test.mjs', blob: '9fd6fa87ecd16e2b393953d6b038d46e3b8f678f', why: 'the hazard proof feeds a deliberately poisoned GIT_DIR into a sandbox to reproduce the incident' },
   { rel: 'scripts/secret-gate.mjs', blob: '675818d00324205bb99234cdd365696b3190041c', why: 'a byte-equal org carrier whose own gitEnv keeps GIT_INDEX_FILE, the index a commit is made from' },
 ];
 
