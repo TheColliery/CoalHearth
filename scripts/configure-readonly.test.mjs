@@ -204,3 +204,131 @@ test('an old config at 0400 moved to the new name is one its owner can write', (
   const now = modeOf(path.join(dir, '.claude', 'coal', 'coalhearth.json'));
   assert.equal(now & 0o200, 0o200, 'the owner can write the new config (mode ' + now.toString(8) + ')');
 });
+
+// A stand-in for Windows, loaded before configure.mjs: the first rename is refused, and in that moment another process writes the config.
+const BUSY_STAND_IN = [
+  "const fs = require('node:fs');",
+  "Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });",
+  "const realRename = fs.renameSync; let calls = 0;",
+  "fs.renameSync = function (from, to) {",
+  "  calls += 1;",
+  "  if (calls === 1) {",
+  "    fs.writeFileSync(process.env.PC_TARGET, 'other');",
+  "    const e = new Error('EPERM: busy'); e.code = 'EPERM'; throw e;",
+  "  }",
+  "  return realRename.call(fs, from, to);",
+  "};",
+].join('\n');
+
+for (const [what, before, kept, words] of [
+  ['a config', '{"language":"th"}\n', ['coalhearth.json'], /changed while this ran; re-run; nothing was written\./],
+  ['a malformed config', '{"language": ', ['coalhearth.json', 'coalhearth.json.bak'], /changed while this ran; re-run; nothing was written but the backup\./],
+]) test(`${what} another process writes in the moment a refused rename is tried again is not written over: the run says so, exits 1, and the other bytes stay`, (t) => {
+  const dir = project(t);
+  const home = path.join(dir, 'home');
+  fs.mkdirSync(home);
+  const file = path.join(dir, '.claude', 'coal', 'coalhearth.json');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, before);
+  const preload = path.join(dir, 'busy-stand-in.cjs');
+  fs.writeFileSync(preload, BUSY_STAND_IN);
+  const env = {};
+  for (const [k, v] of Object.entries(process.env)) if (!SANDBOXED_KEYS.includes(k.toUpperCase()) && !/^GIT_/i.test(k)) env[k] = v;
+  for (const k of SANDBOXED_KEYS) env[k] = k === 'CLAUDE_CONFIG_DIR' ? path.join(home, '.claude') : home;
+  env.PC_TARGET = file;
+  const r = spawnSync(process.execPath, ['--require', preload, script, '--language', 'auto'], {
+    cwd: dir, encoding: 'utf8', timeout: 60000, killSignal: 'SIGKILL', env: { ...env, NODE_OPTIONS: '--max-old-space-size=2048' },
+  });
+  const out = (r.stdout || '') + (r.stderr || '');
+  assert.equal(r.status, 1, out);
+  assert.match(out, words, out);
+  assert.equal(fs.readFileSync(file, 'utf8'), 'other', 'the other process bytes stay');
+  assert.deepEqual(fs.readdirSync(path.dirname(file)), kept, 'no temp is left');
+});
+
+// The same stand-in with one act: at rename PC_AT another program does PC_ACT, and that rename is refused once.
+const MOMENT_STAND_IN = [
+  "const fs = require('node:fs'), path = require('node:path');",
+  "Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });",
+  "const realRename = fs.renameSync, realOpen = fs.openSync, realClose = fs.closeSync; let calls = 0;",
+  "const file = process.env.PC_TARGET, coal = path.dirname(file), away = process.env.PC_AWAY;",
+  "let armed = false; const fds = new Set();",
+  "const acts = {",
+  "  backupGone: () => fs.unlinkSync(file + '.bak'),",
+  "  backupOther: () => fs.writeFileSync(file + '.bak', 'theirs'),",
+  "  lockTaken: () => fs.writeFileSync(file + '.lock', '1.0123456789abcdef'),",
+  "  folderAway: () => { realRename.call(fs, coal, away); fs.symlinkSync(away, coal, 'junction'); },",
+  "  seenOnce: () => { fs.writeFileSync(file, 'other'); armed = true; },",
+  "};",
+  // seenOnce: the new home appears, is read once, and is gone again before anything else looks
+  "fs.openSync = function (p, ...rest) { const fd = realOpen.call(fs, p, ...rest); if (armed && path.resolve(String(p)) === path.resolve(file)) fds.add(fd); return fd; };",
+  "fs.closeSync = function (fd) { realClose.call(fs, fd); if (fds.delete(fd)) { armed = false; fs.unlinkSync(file); } };",
+  "fs.renameSync = function (from, to) {",
+  "  calls += 1;",
+  "  if (calls === Number(process.env.PC_AT)) { acts[process.env.PC_ACT](); const e = new Error('EPERM: busy'); e.code = 'EPERM'; throw e; }",
+  "  return realRename.call(fs, from, to);",
+  "};",
+].join('\n');
+
+// Runs configure in a project of its own; `config` or `legacy` is the text it starts with.
+function moment(t, { config = null, legacy = null, act, at }) {
+  const dir = project(t);
+  const home = path.join(dir, 'home'), proj = path.join(dir, 'proj'), away = path.join(dir, 'away');
+  const file = path.join(proj, '.claude', 'coal', 'coalhearth.json');
+  fs.mkdirSync(home);
+  fs.mkdirSync(path.join(proj, '.git'), { recursive: true });
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  if (config !== null) fs.writeFileSync(file, config);
+  if (legacy !== null) fs.writeFileSync(path.join(proj, '.coalhearth.json'), legacy);
+  const preload = path.join(dir, 'moment-stand-in.cjs');
+  fs.writeFileSync(preload, MOMENT_STAND_IN);
+  const env = {};
+  for (const [k, v] of Object.entries(process.env)) if (!SANDBOXED_KEYS.includes(k.toUpperCase()) && !/^GIT_/i.test(k)) env[k] = v;
+  for (const k of SANDBOXED_KEYS) env[k] = k === 'CLAUDE_CONFIG_DIR' ? path.join(home, '.claude') : home;
+  Object.assign(env, { PC_TARGET: file, PC_AWAY: away, PC_ACT: act, PC_AT: String(at), NODE_OPTIONS: '--max-old-space-size=2048' });
+  const r = spawnSync(process.execPath, ['--require', preload, script, '--language', 'auto'], { cwd: proj, env, encoding: 'utf8', timeout: 60000, killSignal: 'SIGKILL' });
+  return { status: r.status, out: (r.stdout || '') + (r.stderr || ''), file, away, proj };
+}
+const text = (p) => (fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : null);
+const BROKEN = '{"language": ';
+
+for (const [what, act] of [['removed', 'backupGone'], ['written by another program', 'backupOther']]) test(`a backup ${what} while the config write waits: the config keeps its bytes, the run names the backup and exits 1`, (t) => {
+  const r = moment(t, { config: BROKEN, act, at: 2 });
+  assert.equal(r.status, 1, r.out);
+  assert.equal(text(r.file), BROKEN, r.out);
+  assert.match(r.out, /coalhearth\.json\.bak changed while this ran; re-run; nothing was written\./, r.out);
+});
+
+test('another backup saved while the backup write waits is replaced, and the message says so', (t) => {
+  const r = moment(t, { config: BROKEN, act: 'backupOther', at: 1 });
+  assert.equal(r.status, 1, r.out);
+  assert.match(r.out, /\(replaced an earlier backup\)/, r.out);
+  assert.equal(text(r.file + '.bak'), BROKEN, r.out);
+});
+
+for (const [what, config] of [['the config', '{"language":"th"}\n'], ['the backup', BROKEN]]) test(`another run's lock put there while the write of ${what} waits: nothing is written and the run exits 1`, (t) => {
+  const r = moment(t, { config, act: 'lockTaken', at: 1 });
+  assert.equal(r.status, 1, r.out);
+  assert.match(r.out, /lock on .* was taken over\. Nothing was written\./, r.out);
+  assert.equal(text(r.file), config, r.out);
+  assert.equal(text(r.file + '.bak'), null, r.out);
+});
+
+test('a config folder that leads elsewhere by the time of the new try gets no new config', (t) => {
+  const r = moment(t, { act: 'folderAway', at: 1 });
+  assert.equal(r.status, 1, r.out);
+  assert.equal(text(path.join(r.away, 'coalhearth.json')), null, r.out);
+});
+
+test('a config folder that leads elsewhere by the time of the new try gets no backup', (t) => {
+  const r = moment(t, { config: BROKEN, act: 'folderAway', at: 1 });
+  assert.equal(r.status, 1, r.out);
+  assert.equal(text(path.join(r.away, 'coalhearth.json.bak')), null, r.out);
+  assert.equal(text(path.join(r.away, 'coalhearth.json')), BROKEN, r.out);
+});
+
+test('the refusal names the file the look found changed, not what a later read finds', (t) => {
+  const r = moment(t, { legacy: LEGACY_TEXT, act: 'seenOnce', at: 1 });
+  assert.equal(r.status, 1, r.out);
+  assert.ok(r.out.includes(r.file + ' changed while this ran'), r.out);
+});

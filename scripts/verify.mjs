@@ -322,7 +322,6 @@ try {
   const { checkPointers, deriveCandidateRoots, applyCheckIgnoreProbe, collectSurfaces, DEFAULT_SURFACE_PLAN, isGitTimeout } = await import(pathToFileURL(path.join(repo, 'scripts', 'lib', 'pointer-check.mjs')).href);
   const { projectConfigCandidates } = await import(pathToFileURL(path.join(repo, 'scripts', 'lib', 'config-load.mjs')).href);
   const { execFileSync, spawnSync } = await import('node:child_process');
-  const os = await import('node:os');
   // CWK-133: this gate runs under .githooks/pre-commit, i.e. as a git-hook child, where a linked
   // worktree exports an absolute GIT_DIR that overrides cwd. Both git spawns below take a CLEAN env
   // (whole GIT_* family stripped, ceiling at the repo's parent) -- never process.env.

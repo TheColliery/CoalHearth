@@ -2,6 +2,19 @@
 
 All notable changes to CoalHearth are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow SemVer (the canonical version lives in `.claude-plugin/plugin.json`).
 
+## [2.9.6] - 2026-12-27
+
+The update command is worded more exactly, and configure waits for a busy config on Windows
+
+The plugin dist changes in `commands/update.md`, and in the plugin's README and manifests (`.claude-plugin/plugin.json`, `plugin.json`). There is no `### Added` entry, so this is a PATCH release.
+
+### Fixed
+- **With no network, `/coalhearth:update` still reaches how updates are handled.** With none, the command leaves out the check and the offer and goes on to its third step. — test: `scripts/update-command.test.mjs`
+- **On Windows, `configure.mjs` waits out a moment in which another program holds the config.** A write that is refused for that reason is tried again for up to half a second, then gives up with the error as before. If the config changed during that wait, the run says so, writes nothing new and exits 1; when it had just backed up a malformed config, it says the backup was kept. Before each new try it also checks the run's own backup, its lock, and that the config's folder is still inside the project; if one of them is no longer as the run left it, the run says so, writes nothing more and exits 1. A backup that another program saved during that wait is named as replaced. — test: `scripts/repo-fs.test.mjs`, `scripts/configure-readonly.test.mjs`
+
+### Security
+- **The update command is worded more exactly.** This is a security fix: update now with `claude plugin update coalhearth@coalhearth`. — test: `scripts/update-command.test.mjs`
+
 ## [2.9.5] - 2026-12-23
 
 Every resolved subagent is named, and configure runs take turns
