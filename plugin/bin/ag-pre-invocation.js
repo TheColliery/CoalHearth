@@ -247,7 +247,9 @@ function main() {
   if (!engine.outputDir) return; // no real project here -> nothing to resume, stay silent
 
   const aborted = engine.detectAbortedSession();
-  if (!aborted) return; // nothing to resume -> silent (the once-per-session check still ran)
+  const aside = engine.asideNote; // a journal that could not be used: said with the recovery block, or alone
+  const sayAside = () => { if (aside) emit(aside); };
+  if (!aborted) { sayAside(); return; } // nothing to resume (the once-per-session check still ran)
 
   // Scoped resume-time orphan sweep (MEMORY.md Incident B) — same as the CC adapter:
   // no argument, so the delete path anchors to the resolved project root rather than a
@@ -265,6 +267,7 @@ function main() {
   // later boot from re-detecting. CC-adapter parity.
   if (recovery.autoInjectPrompt === false) {
     engine.markResumed(aborted);
+    sayAside();
     return;
   }
 
@@ -273,7 +276,7 @@ function main() {
   // no block. Mark BEFORE emitting (v1.2.1 ordering) via the shared ATOMIC markResumed (temp+rename
   // temp+rename, H6/H7) so a read-only-fs failure is reported, never a silent re-inject loop.
   let prompt = engine.generateHandoffPrompt(aborted);
-  if (!prompt) return;
+  if (!prompt) { sayAside(); return; }
   const markedResumed = engine.markResumed(aborted);
   if (!markerWritten) {
     prompt += '\n> ⚠️ Could not persist the once-per-session marker (the temp write failed, or the marker folder was refused: not this user\'s own, open to others, or not a folder). This recovery block may repeat on the next model call.\n';
@@ -281,7 +284,7 @@ function main() {
   if (!markedResumed) {
     prompt += '\n> ⚠️ Could not mark this session resumed (the journal was not written: the write failed, possibly on a read-only filesystem, or the journal changed since it was read). This recovery block may repeat next session, and the interrupted session\'s file list may bleed into this session\'s journal.\n';
   }
-  emit(prompt);
+  emit(aside ? prompt + '\n' + aside : prompt);
 }
 
 try {

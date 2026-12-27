@@ -31,6 +31,28 @@ function ownedByRunner(...paths) {
   }
 }
 
+// What marks a project, for the config walk and the journal alike. `.git` counts as a folder (a repository) or
+// a file (a worktree); every other marker is a config and counts only as a FILE.
+// `.claude/.coalhearth.json` (the old nested place) is deliberately NOT here, though `.coalhearth.json` at the
+// root is: at home that exact path IS the global config, so listing it would make every walk that reaches home
+// stop there. A project with no `.git` marked only by that file is found from its root, not from a subfolder.
+const ROOT_MARKERS = [
+  '.git', '.coalhearth.json',
+  path.join('.claude', 'coal', 'coalhearth.json'),
+  path.join('.agents', 'coal', 'coalhearth.json'),
+  path.join('.gemini', 'coal', 'coalhearth.json'),
+];
+function isMarker(dir, marker) {
+  const p = path.join(dir, marker);
+  if (marker === '.git') return fs.existsSync(p);
+  try { return fs.statSync(p).isFile(); } catch { return false; }
+}
+const hasRootMarker = (dir) => ROOT_MARKERS.some((m) => isMarker(dir, m));
+
+// The two names that marked a journal's folder before 2.9.7. Only the notice about a journal that is no
+// longer used asks this.
+const hadJournalMarker = (dir) => fs.existsSync(path.join(dir, '.git')) || fs.existsSync(path.join(dir, '.coalhearth.json'));
+
 /**
  * Walk up from physical(startDir) to the folder that marks a project. INSIDE home the caller's
  * `hasMarker` decides. OUTSIDE home only a `.git` does: in the start folder itself any `.git` counts,
@@ -64,4 +86,4 @@ function findMarkedRoot(startDir, home, hasMarker, markersEverywhere) {
   }
 }
 
-module.exports = { physical, isInside, findMarkedRoot, ownedByRunner };
+module.exports = { physical, isInside, findMarkedRoot, ownedByRunner, ROOT_MARKERS, hasRootMarker, hadJournalMarker };

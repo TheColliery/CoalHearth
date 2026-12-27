@@ -45,7 +45,9 @@ function updateDue(config) {
     for (const p of [stamp, oldStamp]) {
       const text = readRepoFileBounded(p, null, MAX_STAMP_BYTES);
       if (text === null) continue;
-      last = Number(String(text).trim()) || 0;
+      // A stamp that is not a finite number, or that lies later than now, counts as no stamp: the check is due.
+      const stamped = Number(String(text).trim());
+      last = Number.isFinite(stamped) && stamped <= Date.now() ? stamped : 0;
       if (last) break;
     }
     const now = Date.now();
@@ -128,6 +130,7 @@ function main() {
   }
 
   const aborted = engine.detectAbortedSession();
+  if (engine.asideNote) pendingNotice += '\n' + engine.asideNote; // said once: with whatever speaks first, or alone
   if (aborted) {
     // Scoped resume-time orphan sweep (MEMORY.md Incident B): a killed worker leaves
     // scratch/worktree artifacts it could not clean up itself. Only fires on a real
@@ -166,7 +169,7 @@ function main() {
   // Orthogonal to the resume path (its own off-switch is update.updateMode) — rides the
   // same sanctioned SessionStart context-injection channel.
   if (updateDue(config)) {
-    console.log('[CoalHearth] [self-update due] Offer the /coalhearth:update check: web-check the latest CoalHearth tag vs the installed plugin.json version; if newer, OFFER `claude plugin update coalhearth@coalhearth`; if current, say "up to date"; if git/network is unavailable, say so and suggest updating manually later (never assume). Consent-gated; the hook only scheduled it.' + tail());
+    console.log("[CoalHearth] [self-update due] Offer the update check; on a yes, do steps 1 and 2 of the /coalhearth:update command (`commands/update.md` in the plugin's folder) as they are written there, and check in no other way. With no network, or no answer from step 1, say so and name the update of step 2 for later (the command, or on a file-copy install the copy), without asking for it now. The hook only scheduled this." + tail());
   }
 
   // Nothing above spoke (tail() would have consumed the notice) but a stranded or legacy config

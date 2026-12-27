@@ -9,7 +9,7 @@ claude plugin marketplace add TheColliery/CoalHearth
 claude plugin install coalhearth@coalhearth
 ```
 
-A folder without a `.git` directory needs a project marker before the journal is written: run `git init` in it and start the session there, or create a file `.coalhearth.json` containing `{}` in the folder the session starts in. The journal is written only in a folder with that marker. The `{}` file is the deprecated root config, so the session start prints a legacy-path notice for it.
+A folder without a `.git` directory needs a project marker before the journal is written: run `git init` in it and start the session there, or create a file `.claude/coal/coalhearth.json` containing `{}` in the folder the session starts in. The journal is written only in a folder with a `.git` or a CoalHearth config file (`.coalhearth.json`, or `coal/coalhearth.json` under `.claude`, `.agents` or `.gemini`). The `{}` file is read as the project config and marks the folder.
 
 ## What the hooks run, and when
 
@@ -25,17 +25,16 @@ The Antigravity adapters ship in the same folder, wired by the root `hooks.json`
 
 **What the hooks read.** The project's journal, the CoalHearth config, and the project's `task.md` and `AGENTS.md` (size-bounded).
 
-**What the hooks write.** The journal and the temporary file it is written through, the lock file that serialises writes, a `.gitignore` in the journal folder, a `session_handoff.corrupt.json` copy of a journal that cannot be read, and the update stamp under `~/.claude/coal/coalhearth/`. On Antigravity, the adapter also writes a once-per-session marker file in the OS temporary folder. The first call of a new Antigravity conversation removes this folder's own marker files older than seven days; a younger marker stays, and so does one on a machine where no new conversation starts. The config-only ports write no marker. The journal folder is `<project>/.claude/coalhearth/` by default. The global `journal.outputDirectory` setting can move it, and the `.gitignore` is written in the default folder.
+**What the hooks write.** The journal and the temporary file it is written through, the lock file that serialises writes, a `.gitignore` in the journal folder, a copy, under one of the names `session_handoff.corrupt.json`, `session_handoff.corrupt.2.json` or `session_handoff.corrupt.3.json`, of a journal that cannot be used, and the update stamp under `~/.claude/coal/coalhearth/`. On Antigravity, the adapter also writes a once-per-session marker file in the OS temporary folder. The first call of a new Antigravity conversation removes this folder's own marker files older than seven days; a younger marker stays, and so does one on a machine where no new conversation starts. The config-only ports write no marker. The journal folder is `<project>/.claude/coalhearth/` by default. The global `journal.outputDirectory` setting can move it, and the `.gitignore` is written in the default folder.
 
 **What the hooks delete.** Files the hooks own, in these cases:
 
 - the old update stamp `~/.claude/.coalhearth-update-check`, once the new stamp is written;
 - the lock file, after every save, and a lock left behind by a holder that crashed;
 - the temporary file, when a save fails, and a leftover one from an earlier write is removed before the next write;
-- the corrupt journal, after its `session_handoff.corrupt.json` copy is written;
+- the journal that cannot be used, once it is kept beside the new one under one of its three names;
 - on Antigravity, the once-per-session marker files in the OS temporary folder that are older than seven days, removed by the first call of a new conversation: only regular `ag-resume-<hash>.marker` files of that folder, never a link, a folder, a file of another name, or the marker just written;
 - `error.log` and `*.tmp` leftovers in the journal folder, when the disk is full;
-- a `.claude/coalhearth` folder inside the working directory when a hook starts from a subdirectory of the project: its `.gitignore` and `session_handoff*` files are removed, then the folder itself if it is empty.
 
 The resume-time orphan sweep, which would remove a leftover worker folder or probe file, removes nothing today. It acts only on names that a trusted registry in your user config home lists, and no part of CoalHearth writes that registry yet.
 
@@ -47,7 +46,7 @@ Nothing is sent, and the hooks make no network call. The update check is not a h
 
 - **What is stored:** the goal and checklist captured from `task.md`, the constraints (bullet text copied from `AGENTS.md`), the planned next steps, the session id and status, the names of files your session touched, the path of your own session transcript, which the hooks use only to check whether it still exists, never to read it, and, for a subagent call that has resolved, its type, its description, its residue path, its status and a 300-character outcome snippet.
 - **Where:** the journal is `<project>/.claude/coalhearth/session_handoff.json`, with a `.gitignore` containing `*` beside it, so its contents stay out of your version control. The config is read from your Claude config folder and from the project's agent folder; the Configure section of the [repository README](https://github.com/TheColliery/CoalHearth/blob/main/README.md) lists the keys. The update stamp is `~/.claude/coal/coalhearth/update-check`.
-- **How long:** the code sets no retention period. The journal is replaced at each save. Past about 4 MiB it drops its oldest recorded paths, then its oldest subagent records, and it counts what it dropped; if it still cannot fit, nothing new is written and the last good journal stays. It is not deleted on a schedule. Delete the folder above to remove it.
+- **How long:** the code sets no retention period. The journal is replaced at each save. Past about 4 MiB it drops its oldest recorded paths, then its oldest subagent records, and it counts what it dropped; if it still cannot fit, nothing new is written and the last good journal stays. It is not deleted on a schedule. Delete the folder above to remove it. A journal that cannot be used is kept beside the new one under one of three names (`session_handoff.corrupt.json`, `session_handoff.corrupt.2.json`, `session_handoff.corrupt.3.json`); each kept copy stays until you delete it, and at most three are kept.
 - **Who can read it:** anyone with access to your user account's files or the project folder; the code sets no further access control.
 - **What leaves the machine:** nothing from the hooks. The update check reaches GitHub only when you run `/coalhearth:update`, or accept its offer when a check is due.
 
@@ -56,7 +55,7 @@ Nothing is sent, and the hooks make no network call. The update check is not a h
 1. **A session cut off by a limit or a crash.** Start a new session in the same project. The recovery block appears in the session context, with the goal, the checklist, the files you touched and any subagent call that had resolved. Check it against `git status` before you continue.
 2. **Checking what the journal holds.** Run `/coalhearth:stats`. It reads the journal and prints a table of its state and whether this session resumed. It changes no file.
 3. **Checking for a newer version.** Run `/coalhearth:update`. It compares the latest published tag with the installed version and offers `claude plugin update coalhearth@coalhearth`. It applies nothing itself.
-4. **A folder without git.** Create `.coalhearth.json` containing `{}` in the folder the session starts in, or run `git init` in that folder, so the journal is written there.
+4. **A folder without git.** Create `.claude/coal/coalhearth.json` containing `{}` in the folder the session starts in, or run `git init` in that folder, so the journal is written there.
 
 ## Commands
 

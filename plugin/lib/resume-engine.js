@@ -11,11 +11,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { oneLine } = require('./one-line.js');
 const { containedOutputDir, findWorkspaceRoot, anchorRoot, makePinCheck } = require('./contained-dir.js');
-const { readRepoFileBounded, isContained, MAX_CONFIG_BYTES, MAX_JOURNAL_BYTES } = require('./repo-fs.js');
+const { readRepoFileBounded, isContained, MAX_CONFIG_BYTES } = require('./repo-fs.js');
 const { claudeBaseDir } = require('./load-config.js');
 // One source of truth for the journal file layout + the atomic writer (H6/H7 one-flock:
 // mark-resumed and quarantine go through the SAME temp+rename as HandoffJournal.save).
-const { HandoffJournal, atomicWriteJournal, JOURNAL_NAME: JOURNAL_FILE, CORRUPT_NAME: CORRUPT_FILE } = require('./handoff-journal.js');
+const { HandoffJournal, atomicWriteJournal, readJournalBytes, keepJournalAside, JOURNAL_NAME: JOURNAL_FILE, KEPT_NAMES } = require('./handoff-journal.js');
 const { parseJournal } = require('./journal-depth.js');
 
 // Only 'in_progress' is ever written now. 'limit_reached' was the status the retired budget
@@ -82,6 +82,16 @@ function trustedArtifacts() {
   return trusted;
 }
 
+// The reader's reason for a file that is there and was not read, in plain words (state-snapshot.js writes the word; a journal from an older
+// version has none, and reads as before). A word this table does not hold reads as 'not usable'.
+const UNREAD_WORDS = Object.freeze({
+  'not-utf-8': 'not UTF-8 text', 'utf-16': 'UTF-16 text', 'nul-byte': 'holds a NUL byte', 'too-large': 'over the size bound',
+  dir: 'a folder', refused: 'a link or other non-file', denied: 'permission denied', changed: 'changed while it was read', error: 'could not be read',
+});
+// The same words, and two for a journal whose text was read and cannot be used.
+const UNUSABLE_WORDS = Object.freeze({ ...UNREAD_WORDS, 'not-json': 'not valid JSON', 'not-a-journal': 'not a journal' });
+const wordFor = (why) => (Object.prototype.hasOwnProperty.call(UNUSABLE_WORDS, why) ? UNUSABLE_WORDS[why] : null);
+
 class ResumeEngine {
   /**
    * @param {Object} config CoalHearth journal configuration ({ outputDirectory }).
@@ -103,6 +113,7 @@ class ResumeEngine {
     this._pinned = makePinCheck(this.outputDir, anchorRoot(root)); // 08c unit 2 (LOW-A): asked again at every write (mark-resumed, the quarantine copy)
     this._detected = new WeakMap(); // detected journal object -> the raw bytes detectAbortedSession read for it (T-29jw-2: markResumed re-checks them)
     this._journal = null; // built on first use by _lockedJournal()
+    this.asideNote = ''; // detectAbortedSession: what the session start says about a journal that could not be used
   }
 
   /**
@@ -124,45 +135,66 @@ class ResumeEngine {
     // 14a (the E2-4 class, READ side): what this returns becomes the SessionStart block the model reads. The pin every write asks is asked before the read: a folder swapped for a link since
     // it was checked returns nothing (boot clean), and nothing is quarantined or marked.
     if (!this._pinned()) return null;
-    // CWK-137 (R14): bounded, contained read (lib/repo-fs.js) -- a FIFO at the journal path used to hang SessionStart.
-    const raw = readRepoFileBounded(journalPath, this.outputDir, MAX_JOURNAL_BYTES);
-    if (raw === null) return null; // no journal (or one we refuse to read) -> nothing to resume, boot clean
-
+    // Bounded, contained read (lib/repo-fs.js); a FIFO at the journal path is not waited on. The bytes are read and decoded here;
+    // a journal that is there but was not read is set aside, byte for byte, and boot is clean (never read as absent).
+    const j = readJournalBytes(this.outputDir);
+    if (j.why === 'absent') return null; // no journal -> nothing to resume, boot clean
+    let why = j.why;
     let data;
-    try {
-      data = parseJournal(raw);
-    } catch {
-      this._quarantine(journalPath, raw);
-      return null; // corrupt -> quarantined, boot clean (FMEA §5)
+    if (j.text !== null) {
+      try {
+        data = parseJournal(j.text);
+        if (!data || typeof data !== 'object' || Array.isArray(data)) why = 'not-a-journal';
+      } catch {
+        why = 'not-json';
+      }
     }
-
-    if (!data || typeof data !== 'object' || !RESUMABLE_STATUSES.has(data.status)) {
+    if (why !== null) {
+      this._quarantine(journalPath, j.bytes, why); // there and unusable: kept beside, or left as it is, and said so
       return null;
     }
-    this._detected.set(data, raw); // markResumed re-checks these bytes under the lock before it writes
+    if (!RESUMABLE_STATUSES.has(data.status)) return null;
+    this.asideNote = (Array.isArray(data.keptAside) ? data.keptAside.slice(0, KEPT_NAMES.length) : [])
+      .filter((e) => e && KEPT_NAMES.includes(e.file) && wordFor(e.why))
+      .map((e) => this._keptNote(e.file, e.why))
+      .join('\n');
+    this._detected.set(data, j.bytes); // markResumed re-checks these bytes under the lock before it writes
     return data;
   }
 
+  _keptNote(file, why) {
+    return `[CoalHearth] The journal could not be used (${wordFor(why)}). It is kept as ${oneLine(path.join(this.outputDir, file), Infinity)}, and a new journal is recorded.`;
+  }
+
+  _leftNote(journalPath, why) {
+    const full = KEPT_NAMES.every((name) => fs.existsSync(path.join(this.outputDir, name)));
+    return `[CoalHearth] The journal ${oneLine(journalPath, Infinity)} could not be used (${wordFor(why) || 'not usable'}) and is left as it is. No journal is recorded until it can be read or is moved away.`
+      + (full ? ' Three earlier copies are already kept beside it: move or delete one.' : '');
+  }
+
   /**
-   * Moves a corrupt journal aside so it never blocks the next boot.
-   * Fail-silent: a failed quarantine still lets the caller return null.
+   * Keeps a journal that cannot be used beside the journal, so the next step starts a new one, and leaves asideNote
+   * saying which of the two happened. Fail-silent: the caller returns null either way.
+   * @param {Buffer|string|null} rawIn the journal's bytes as read; null when the read gave none.
    */
-  _quarantine(journalPath, raw) {
+  _quarantine(journalPath, rawIn, why = 'not-json') {
+    const raw = typeof rawIn === 'string' ? Buffer.from(rawIn, 'utf8') : rawIn;
+    if (raw === null && why !== 'too-large' && why !== 'refused') { this.asideNote = this._leftNote(journalPath, why); return; } // the next read may work
     try {
-      // T-29jw-1 (r29qv): the copy and the delete run under the journal's own lock, and only while the journal still holds the bytes this read saw. A journal another
-      // session wrote after the read is neither copied (the copy would hold the stale bytes) nor removed (it is not the corrupt one). Residue: see actIfJournalHolds.
-      this._lockedJournal().actIfJournalHolds(this._pinned, (now) => now === raw, () => {
-        // 08e FIXBACK 1 (t28 T3): ONE pin check used to cover both acts, so a link swapped in between the copy and the delete made the delete remove a file of the link's target. Each act
-        // asks the pin on its own: the copy through atomicWriteJournal (a refused pin writes nothing and answers false), the delete right before the rmSync. The original goes only after a
-        // copy that succeeded, so a refused or failed quarantine leaves the corrupt journal where it is (detectAbortedSession's JSON.parse guard keeps every boot clean either way).
-        if (!atomicWriteJournal(this.outputDir, CORRUPT_FILE, raw, this._pinned)) return false; // temp+rename (H6/H7)
+      // The copy and the delete run under the journal's own lock, and only while the journal still holds what this read saw. A journal another
+      // session wrote after the read is neither copied (the copy would hold the stale bytes) nor removed (it is not the one that was read). Residue: see actIfJournalHolds.
+      this._lockedJournal().actIfJournalHolds(this._pinned, (now) => (raw === null ? now === null : now !== null && now.equals(raw)), () => {
+        // Each act asks the pin on its own: the keep inside keepJournalAside, the delete right before the rmSync. The original
+        // goes only after its bytes were kept.
+        const name = keepJournalAside(this.outputDir, { bytes: raw, why }, this._pinned);
+        this.asideNote = name === null ? this._leftNote(journalPath, why) : this._keptNote(name, why);
+        if (name === null || raw === null) return name !== null; // without bytes the journal was renamed to the kept name
         if (!this._pinned()) return false;
         fs.rmSync(journalPath, { force: true });
         return true;
       });
     } catch {
-      // ponytail: best-effort cleanup; a stuck corrupt file is still non-fatal,
-      // detectAbortedSession's JSON.parse guard keeps every future boot clean too.
+      // best-effort: a journal that stays where it is is dealt with again at the next step
     }
   }
 
@@ -185,8 +217,8 @@ class ResumeEngine {
     const detected = this._detected.get(data);
     return this._lockedJournal().actIfJournalHolds(
       this._pinned,
-      (now) => (detected === undefined ? true : now === detected),
-      () => atomicWriteJournal(this.outputDir, JOURNAL_FILE, JSON.stringify({ ...data, status: 'resumed' }), this._pinned),
+      (now) => (detected === undefined ? true : now !== null && now.equals(detected)), // bytes, not text
+      () => atomicWriteJournal(this.outputDir, JOURNAL_FILE, JSON.stringify({ ...data, keptAside: undefined, status: 'resumed' }), this._pinned), // said at this start, so dropped
     );
   }
 
@@ -208,15 +240,23 @@ class ResumeEngine {
     // above) and is rendered as plain text, never markdown, for the fenced snapshot block. Each value is made
     // one line, so it cannot write a section of its own inside that block; a subagent's fields are cut too.
     const flat = (v) => oneLine(v, Infinity);
+    // A file the journal says is there and was not read: one plain line in place of "(none)" (the word comes from the snapshot's reader).
+    const unreadNote = (name) => {
+      const unread = data.unreadFiles && typeof data.unreadFiles === 'object' ? data.unreadFiles : {};
+      if (!Object.prototype.hasOwnProperty.call(unread, name)) return '';
+      const word = flat(unread[name]);
+      const why = Object.prototype.hasOwnProperty.call(UNREAD_WORDS, word) ? UNREAD_WORDS[word] : 'not usable';
+      return `NOT READ: ${name} is there and was not read (${why}), so nothing from it is used here.`;
+    };
     const plan = (data.activePlan && typeof data.activePlan === 'object') ? data.activePlan : {};
     const checklist = asArray(data.checklist)
       .filter((item) => item && typeof item === 'object')
       .map((item) => `[${item.status === 'done' ? 'x' : item.status === 'doing' ? '/' : ' '}] ${flat(item.task)}`)
-      .join('\n') || '(none)';
+      .join('\n') || (unreadNote('task.md') || '(none)');
     // R14 FIXBACK: lib/journal-cap.js keeps the journal under the reader's bound by dropping the OLDEST entries and counting
     // them; say so, so a truncation is never silent. Number() is strict (a non-numeric string collapses to 0), like _orphanSweep,
     // and the count is the only thing interpolated.
-    const droppedLine = (n, what) => (Number(n) > 0 ? `- ... ${Math.floor(Number(n))} earlier ${what} not listed (the journal keeps the most recent)` : '');
+    const droppedLine = (n, what) => (Number(flat(n)) > 0 ? `- ... ${Math.floor(Number(flat(n)))} earlier ${what} not listed (the journal keeps the most recent)` : '');
     const withDropped = (lines, n, what) => [...lines, droppedLine(n, what)].filter(Boolean).join('\n') || '(none)';
     const files = withDropped(asArray(data.modifiedFiles).map((f) => `- ${flat(f)}`), data.modifiedFilesDropped, 'path(s)');
     // In-flight subagents at interruption (Incident E; status/outcome added board #94,
@@ -244,8 +284,8 @@ class ResumeEngine {
     const agentsNote = rawAgents.length
       ? '\n> ⚠️ A `status`/outcome in the snapshot above is self-reported by the subagent and is **not reliable on its own** — a subagent has reported `failed` while having actually completed. Verify liveness (resume/recall the subagent) before deciding to re-dispatch or discard; resuming is cheap (often 1-2 tool calls) — try it before waiting on any stated reset time.'
       : '';
-    const nextSteps = asArray(plan.nextSteps).map((s) => `- ${flat(s)}`).join('\n') || '(none)';
-    const constraints = asArray(plan.constraints).map((c) => `- ${flat(c)}`).join('\n') || '(none)';
+    const nextSteps = asArray(plan.nextSteps).map((s) => `- ${flat(s)}`).join('\n') || (unreadNote('task.md') || '(none)');
+    const constraints = asArray(plan.constraints).map((c) => `- ${flat(c)}`).join('\n') || (unreadNote('AGENTS.md') || '(none)');
     const staleNote = 'The session was interrupted before it reported completion.';
 
     // board #142/U11-A1 findings-back (MEDIUM): _orphanSweep lives in the SAME untrusted
@@ -254,8 +294,8 @@ class ResumeEngine {
     // blockquote (outside the fence). Number(...) is strict -- the whole trimmed string
     // must parse as numeric or the result is NaN, so a non-numeric string (an injection
     // payload) collapses to 0 instead of being interpolated verbatim.
-    const orphanScratch = Number(data._orphanSweep && data._orphanSweep.scratch) || 0;
-    const orphanWorktrees = Number(data._orphanSweep && data._orphanSweep.worktrees) || 0;
+    const orphanScratch = Number(flat(data._orphanSweep && data._orphanSweep.scratch)) || 0;
+    const orphanWorktrees = Number(flat(data._orphanSweep && data._orphanSweep.worktrees)) || 0;
     const orphanNote = (orphanScratch || orphanWorktrees)
       ? `\n> ⚠️ A prior worker was killed and left artifacts behind — CoalHearth swept ${orphanScratch} scratch file(s) / ${orphanWorktrees} stale worktree(s). **Partial work from those killed workers is unrecoverable** (they journaled nothing); re-run any missing sub-task from scratch.`
       : '';
@@ -303,7 +343,7 @@ class ResumeEngine {
       `Recorded transcript path: ${flat(transcriptPath || '(none)')}`,
       '',
       'Goal:',
-      flat(plan.goal || '(none)'),
+      plan.goal ? flat(plan.goal) : (unreadNote('task.md') || '(none)'),
       '',
       'Checklist:',
       checklist,

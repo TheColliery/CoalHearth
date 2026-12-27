@@ -189,14 +189,14 @@ test('case 3: journal locked on save -> retry then fail-silent, exit 0', () => {
 });
 
 // (4) Journal CORRUPT (bad JSON) on load -> quarantine + boot clean.
-test('case 4: corrupt journal on load -> quarantine + boot clean, exit 0 silent', () => {
+test('case 4: corrupt journal on load -> quarantine + boot clean, the place is said, exit 0', () => {
   const { home, cwd } = sandbox();
   try {
     muteUpdate(home); // keep the strict-silence assertion about the JOURNAL path only
     writeJournal(cwd, '{ this is not : valid json ]');
     const ss = run(SESSION_START, cwd, home);
     assertGraceful(ss);
-    assert.strictEqual(ss.stdout, '', 'no recovery block on a corrupt (unreadable) journal');
+    assert.ok(ss.stdout.startsWith('[CoalHearth] The journal could not be used (not valid JSON). It is kept as '), ss.stdout);
     assert.strictEqual(fs.existsSync(path.join(cwd, JOURNAL_REL)), false, 'corrupt file removed');
     assert.strictEqual(fs.existsSync(path.join(cwd, CORRUPT_REL)), true, 'quarantined aside');
   } finally {

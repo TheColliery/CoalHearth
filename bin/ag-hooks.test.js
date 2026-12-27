@@ -598,7 +598,7 @@ test('regression: dead session A state is NOT inherited by session B first tool 
   }
 });
 
-test('pre: garbage stdin and a corrupt journal -> exit 0 silent, corrupt journal quarantined', () => {
+test('pre: garbage stdin is silent; a corrupt journal is quarantined and the place is said', () => {
   const garbageCwd = mk();
   const home = mk();
   const cwd = mkProject();
@@ -612,7 +612,7 @@ test('pre: garbage stdin and a corrupt journal -> exit 0 silent, corrupt journal
     writeJournal(cwd, '{ this is : not valid json ]');
     const r = run(PRE, cwd, home2, SID);
     assert.strictEqual(r.status, 0);
-    assert.strictEqual(r.stdout, '', 'corrupt journal -> nothing to inject');
+    assert.ok(r.stdout.includes('The journal could not be used (not valid JSON). It is kept as '), r.stdout);
     assert.strictEqual(r.stderr, '');
     assert.strictEqual(fs.existsSync(path.join(cwd, JOURNAL_REL)), false, 'corrupt journal removed');
     assert.strictEqual(fs.existsSync(path.join(cwd, '.claude', 'coalhearth', 'session_handoff.corrupt.json')), true, 'quarantined aside');

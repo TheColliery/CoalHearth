@@ -15,9 +15,9 @@ import userHomeModule from '../../lib/user-home.js';
 
 const { oneLine } = oneLineModule;
 const { userHome, walkHome } = userHomeModule;
-const { findWorkspaceRoot, isProjectMarked } = containedDir;
+const { findWorkspaceRoot } = containedDir;
 
-const { physical, isInside, findMarkedRoot } = projectRoot;
+const { physical, isInside, findMarkedRoot, hasRootMarker, hadJournalMarker } = projectRoot;
 export { physical };
 
 // CWK-137 (R14): the ONE implementation of the bounded read is the shipped CJS lib/repo-fs.js -- required, never copied.
@@ -34,44 +34,6 @@ export function globalConfigPath(home = userHome()) {
   return base && path.join(base, '.coalhearth.json');
 }
 
-// Root markers a project can be anchored by. `.git` + the legacy `.coalhearth.json`
-// are the original two; the three `.<agent-dir>/coal/coalhearth.json` paths were added
-// by the namespace campaign (#69+#39, owner-designated 2026-08-08) alongside them — a
-// project configured ONLY through the new shape (no `.git`, and — since it migrated —
-// no root `.coalhearth.json` either) would otherwise match NOTHING and fall through to
-// the raw `startDir` fallback, the same per-subdir-scatter class CoalWash's own history
-// already names for its legacy marker. ADDITIVE ONLY WITH RESPECT TO AN EXISTING MARKER
-// MATCH: where the previous marker set already matched a directory, a new entry can only
-// make the walk stop there or NEARER (never skip past it to a farther root) — verified with
-// a real fixture (config-load.test.mjs) that a subdir walk still stops at the nearer/narrower
-// root. Where the previous set matched NOTHING, a new marker deliberately anchors HIGHER than
-// the raw `startDir` fallback — that is the point of the entries above, not a violation, and
-// a test for a further marker must not assert otherwise.
-const ROOT_MARKERS = [
-  '.git', '.coalhearth.json',
-  path.join('.claude', 'coal', 'coalhearth.json'),
-  path.join('.agents', 'coal', 'coalhearth.json'),
-  path.join('.gemini', 'coal', 'coalhearth.json'),
-];
-// UMB-133 RULING (mirrors lib/load-config.js 1:1 — see its comment for the full reasoning):
-// `.claude/.coalhearth.json` (the nested LEGACY shape) is deliberately NOT a root marker,
-// because at home that exact path IS the global config (globalConfigPath) and marker checks
-// run before the stop-at-home test. Cost accepted: a no-`.git` project anchored ONLY by a
-// nested-legacy file, run from a SUBDIR, resolves to that subdir and misses it.
-// Pinned by the ROOT_MARKERS-ruling test in config-load.test.mjs.
-
-// CWK-127 (INSPECT L2): a config path counts only if it is a FILE. The walk used to select on
-// existsSync while the IGNORED probe (below) used isFile, so a DIRECTORY named like a config won
-// the walk, read as {}, and shadowed the real config beneath it -- and the LEGACY notice then
-// claimed the directory was "still read". Every site that asks "is there a config here" now asks
-// isFile: the marker test in findProjectRoot and the selector in resolveProjectConfig. `.git` is
-// the one exception on purpose -- a worktree's .git is a FILE and a normal repo's a directory,
-// and either anchors the root. Exemplar for the class: CoalLedger 0998432.
-function isMarker(dir, marker) {
-  const p = path.join(dir, marker);
-  return marker === '.git' ? fs.existsSync(p) : isFile(p);
-}
-const hasRootMarker = (dir) => ROOT_MARKERS.some((m) => isMarker(dir, m));
 // The same walk the hooks use (lib/project-root.js), so the CLI writes where they read.
 export function findProjectRoot(startDir = process.cwd(), home = userHome()) {
   return findMarkedRoot(startDir, walkHome(home, startDir), hasRootMarker) || startDir;
@@ -85,8 +47,8 @@ function notReadLine(cwd, home, root, canonicalPath) {
   if (isInside(dir, physical(home))) return null;
   const old = findMarkedRoot(cwd, home, hasRootMarker, true);
   const moved = old && physical(old) !== physical(root);
-  // The journal has its own, shorter marker list (lib/contained-dir.js), so its folder can move when the config's does not.
-  const wasAt = findMarkedRoot(cwd, home, isProjectMarked, true);
+  // Before 2.9.7 the journal had a shorter marker list, so a folder it used then may not be the one it uses now.
+  const wasAt = findMarkedRoot(cwd, home, hadJournalMarker, true);
   const nowAt = findWorkspaceRoot(cwd, home);
   const left = wasAt && (!nowAt || physical(wasAt) !== physical(nowAt)) && fs.existsSync(path.join(wasAt, '.claude', 'coalhearth', 'session_handoff.json')) ? wasAt : null;
   if (!moved && !left) return null;
@@ -108,7 +70,7 @@ function notReadLine(cwd, home, root, canonicalPath) {
     : (gitAt(left)
       ? 'NOT READ: the journal in ' + left + ' is not used, because its .git could not be confirmed as yours; if ' + left + ' is your project, start the session in it.'
       : 'NOT READ: the journal in ' + left + outside + ' and is no longer used; run git init in ' + left + ' and start the session there if it is your project.');
-  return line + (nowAt ? '' : ' Also, no journal is recorded here until this folder has a .git or a .coalhearth.json.');
+  return line + (nowAt ? '' : ' Also, no journal is recorded here until this folder has a .git or a CoalHearth config file.');
 }
 
 // Namespace campaign (#69+#39, owner-designated 2026-08-08). Per-project config lives
@@ -261,14 +223,13 @@ function readConfigFile(file, root) {
   const r = readRepoText(file, root == null ? null : root, MAX_CONFIG_BYTES);
   if (r.text === null) {
     if (r.why === 'dir') return { cfg: {}, reason: 'a directory' };
-    if (r.why === 'denied' || r.why === 'refused' || r.why === 'too-large') return { cfg: {}, reason: 'unreadable' };
+    // not-utf-8, utf-16 and nul-byte (lib/read-text.cjs) are a file present with bytes this reader will not take: UNREADABLE, its keys do not apply
+    if (r.why === 'denied' || r.why === 'refused' || r.why === 'too-large' || r.why === 'changed' || r.why === 'not-utf-8' || r.why === 'utf-16' || r.why === 'nul-byte') return { cfg: {}, reason: 'unreadable' };
     return { cfg: {}, reason: null };
   }
-  let content = r.text;
-  if (content.charCodeAt(0) === 0xfeff) content = content.slice(1);
   let parsed;
   try {
-    parsed = parseJsonc(content); // proto-pollution-guarded parse (drops __proto__/constructor/prototype)
+    parsed = parseJsonc(r.text); // proto-pollution-guarded parse (drops __proto__/constructor/prototype)
   } catch {
     return { cfg: {}, reason: 'malformed JSON' };
   }

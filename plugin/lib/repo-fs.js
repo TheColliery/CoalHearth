@@ -36,6 +36,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { decodeText } = require('./read-text.cjs');
 
 const MAX_CONFIG_BYTES = 1024 * 1024;
 const MAX_JOURNAL_BYTES = 4 * 1024 * 1024;
@@ -134,14 +135,11 @@ function readRepoBytes(file, root, maxBytes) {
     if (!st.isFile()) return { bytes: null, why: 'refused' };
     const size = Number(st.size);
     if (size > maxBytes) return { bytes: null, why: 'too-large' };
-    const buf = Buffer.alloc(size);
-    let got = 0;
-    while (got < size) {
-      const n = fs.readSync(fd, buf, got, size - got, got);
-      if (n === 0) break;
-      got += n;
-    }
-    return { bytes: got === size ? buf : buf.subarray(0, got), why: null };
+    // A short read is read ONCE more; a second short read refuses with `changed`, so a cut file never reads as a smaller one.
+    let buf = readWhole(fd, size);
+    if (buf === null) buf = readWhole(fd, size);
+    if (buf === null) return { bytes: null, why: 'changed' };
+    return { bytes: buf, why: null };
   } catch (e) {
     const code = e && e.code;
     return { bytes: null, why: code === 'EACCES' || code === 'EPERM' ? 'denied' : code === 'ENOENT' ? 'absent' : 'error' };
@@ -149,11 +147,26 @@ function readRepoBytes(file, root, maxBytes) {
     if (fd !== undefined) { try { fs.closeSync(fd); } catch { /* best-effort */ } }
   }
 }
+// `size` bytes read from the start of an open descriptor, or null when the file gave fewer.
+function readWhole(fd, size) {
+  const buf = Buffer.alloc(size);
+  let got = 0;
+  while (got < size) {
+    const n = fs.readSync(fd, buf, got, size - got, got);
+    if (n === 0) break;
+    got += n;
+  }
+  return got === size ? buf : null;
+}
+// The text of a file, through the one decoder (lib/read-text.cjs): a UTF-8 mark is taken off, and bytes that are not UTF-8 text
+// refuse with `why` (utf-16, nul-byte, not-utf-8) instead of coming back as replacement characters.
 function readRepoText(file, root, maxBytes) {
   const r = readRepoBytes(file, root, maxBytes);
-  return { text: r.bytes === null ? null : r.bytes.toString('utf8'), why: r.why };
+  if (r.bytes === null) return { text: null, why: r.why };
+  const d = decodeText(r.bytes);
+  return { text: d.text, why: d.why };
 }
-// The common caller: the text, or null for anything that is not a readable, in-bound regular file.
+// The common caller: the text, or null for anything that is not a readable, in-bound regular file of UTF-8 text.
 function readRepoFileBounded(file, root, maxBytes) {
   return readRepoText(file, root, maxBytes).text;
 }
