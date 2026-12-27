@@ -76,6 +76,7 @@ const TESTS = [
   'lib/contained-dir.test.js',
   'lib/temp-name.test.js',
   'lib/repo-fs.test.js',
+  'lib/readers.test.js',
   'lib/folder-pin.test.js',
   'lib/journal-cap.test.js',
   'lib/resume-engine.test.js',
@@ -94,6 +95,7 @@ const TESTS = [
   'bin/user-prompt-submit.test.js',
   'bin/user-prompt-submit-identity.test.js',
   'bin/ag-hooks.test.js',
+  'bin/journal-keep.test.js',
 ];
 
 const HEAP_CAP_MB = 2048;

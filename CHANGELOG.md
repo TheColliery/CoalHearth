@@ -2,6 +2,26 @@
 
 All notable changes to CoalHearth are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow SemVer (the canonical version lives in `.claude-plugin/plugin.json`).
 
+## [2.9.7] - 2026-12-27
+
+A journal that cannot be used is kept beside the new one, and a folder marked by its config file gets a journal
+
+The plugin dist changes in `bin/ag-pre-invocation.js`, `bin/session-start.js`, `bin/user-prompt-submit.js`, `commands/update.md`, `lib/contained-dir.js`, `lib/handoff-journal.js`, `lib/load-config.js`, `lib/one-line.js`, `lib/project-root.js`, `lib/repo-fs.js`, `lib/resume-engine.js` and `lib/state-snapshot.js`, and in the plugin's README and manifests (`.claude-plugin/plugin.json`, `plugin.json`). There is no `### Added` entry, so this is a PATCH release.
+
+### Security
+- **This is a security fix.** Update now with `claude plugin update coalhearth@coalhearth`.
+- **Before a journal is written over or removed, its content is read or a copy is kept beside it.** — test: `bin/journal-keep.test.js`, `lib/readers.test.js`
+- **The update command is worded more exactly.** — test: `scripts/update-command.test.mjs`
+
+### Fixed
+- **A folder with only `.claude/coal/coalhearth.json` (or the same file under `.agents` or `.gemini`) gets a journal of its own.** — test: `bin/journal-keep.test.js`
+- **A `.claude/coalhearth` folder in a subfolder of the project stays until you delete it by hand.** — test: `bin/journal-keep.test.js`, `bin/post-tool-use.test.js`
+- **A journal that cannot be used is kept beside the new one under one of `session_handoff.corrupt.json`, `session_handoff.corrupt.2.json` or `session_handoff.corrupt.3.json`.** A copy already kept is never replaced; when all three names hold other content, nothing is written. A journal that is not a JSON object is kept the same way. — test: `bin/journal-keep.test.js`
+- **The next session start says in one line which file was kept and why, or that recording has stopped.** — test: `bin/journal-keep.test.js`
+- **A journal, task file or config with a UTF-8 byte order mark is read as its text.** — test: `lib/readers.test.js`
+- **The recovery block says when `task.md` or `AGENTS.md` is there and was not read.** — test: `lib/readers.test.js`
+- **An update stamp that is not a number, or is later than now, counts as no stamp, so the check is due.** — test: `lib/readers.test.js`
+
 ## [2.9.6] - 2026-12-27
 
 The update command is worded more exactly, and configure waits for a busy config on Windows

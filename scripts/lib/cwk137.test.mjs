@@ -262,7 +262,7 @@ test('CWK-137: an AGENTS.md that is a symlink to a device is never OPENED', (t) 
 const JOURNAL = 'session_handoff.json';
 const LIVE = { status: 'in_progress', sessionId: 's1' };
 
-test('CWK-137: a journal at exactly MAX_JOURNAL_BYTES is read, one byte over is SKIPPED and never quarantined', (t) => {
+test('a journal at exactly MAX_JOURNAL_BYTES is read; one byte over is not, and a session start keeps it beside, whole', (t) => {
   const dir = mk(t);
   const j = path.join(dir, JOURNAL);
   fs.writeFileSync(j, paddedJson(LIVE, MAX_JOURNAL_BYTES));
@@ -271,14 +271,15 @@ test('CWK-137: a journal at exactly MAX_JOURNAL_BYTES is read, one byte over is 
   fs.writeFileSync(j, paddedJson(LIVE, MAX_JOURNAL_BYTES + 1));
   assert.equal(new HandoffJournal({ outputDirectory: dir }, dir).load(), null, 'load one byte over');
   assert.equal(new ResumeEngine({ outputDirectory: dir }, {}, dir).detectAbortedSession(), null, 'detect one byte over: boot clean');
-  assert.equal(fs.existsSync(path.join(dir, 'session_handoff.corrupt.json')), false, 'an over-bound journal is not "corrupt": nothing is quarantined');
-  assert.equal(fs.statSync(j).size, MAX_JOURNAL_BYTES + 1, 'and it is left in place');
+  assert.equal(fs.statSync(path.join(dir, 'session_handoff.corrupt.json')).size, MAX_JOURNAL_BYTES + 1, 'kept whole');
+  assert.equal(fs.existsSync(j), false, 'and moved off the journal name');
 });
 
 test('CWK-137: a journal that is a symlink to a file outside the output dir is refused; one that stays inside is honored', (t) => {
   const dir = mk(t);
   const outside = mk(t, 'ch-cwk137-out-');
   fs.writeFileSync(path.join(outside, 'x.json'), JSON.stringify({ status: 'in_progress', sessionId: 'outside' }));
+  const before = fs.readFileSync(path.join(outside, 'x.json'));
   fs.writeFileSync(path.join(dir, 'real.json'), JSON.stringify({ status: 'in_progress', sessionId: 'inside' }));
   if (!link(path.join(outside, 'x.json'), path.join(dir, JOURNAL), false)) {
     t.skip('file symlink not permitted on this volume (' + process.platform + ') -- CI-measured on ubuntu/macOS');
@@ -286,7 +287,8 @@ test('CWK-137: a journal that is a symlink to a file outside the output dir is r
   }
   assert.equal(new HandoffJournal({ outputDirectory: dir }, dir).load(), null, 'load through an escaping link');
   assert.equal(new ResumeEngine({ outputDirectory: dir }, {}, dir).detectAbortedSession(), null, 'detect through an escaping link');
-  fs.unlinkSync(path.join(dir, JOURNAL));
+  assert.equal(fs.lstatSync(path.join(dir, 'session_handoff.corrupt.json')).isSymbolicLink(), true, 'the refused link is kept under a kept name, still a link');
+  assert.deepEqual(fs.readFileSync(path.join(outside, 'x.json')), before, 'the file it points at is byte for byte what it was');
   assert.ok(link(path.join(dir, 'real.json'), path.join(dir, JOURNAL), false));
   assert.equal(new ResumeEngine({ outputDirectory: dir }, {}, dir).detectAbortedSession().sessionId, 'inside', 'a contained link is honored');
 });
@@ -382,6 +384,7 @@ test('CWK-137 (any OS): the journal is read CONTAINED in its output dir -- a lin
     assert.equal(new ResumeEngine({ outputDirectory: dir }, {}, dir).detectAbortedSession(), null, 'detect through an escaping link');
     assert.equal(new HandoffJournal({ outputDirectory: dir }, dir)._loadOrQuarantine(), null, 'update path through an escaping link');
   } finally { restore(); }
+  fs.writeFileSync(j, JSON.stringify({ status: 'in_progress', sessionId: 'seen' }), { flag: 'wx' }); // the update path moved the refused link aside: the name is free
   fs.writeFileSync(path.join(dir, 'real.json'), JSON.stringify({ status: 'in_progress', sessionId: 'seen' })); // the contained link's target
   const restoreIn = pretendLink(j, path.join(dir, 'real.json'));
   try {
@@ -461,61 +464,27 @@ test('CWK-137 (control): a STALE regular temp at the name a call picks costs tha
   assert.equal(fs.readFileSync(path.join(dir, 'o.json'), 'utf8'), 'FRESH-BODY');
 });
 
-// ---- the legacy-phantom mop-up (class 3): a DELETE through a repo-planted link --------------------------------------
-// containedOutputDir's self-clean unlinks `.gitignore` and `session_handoff*` from <cwd>/.claude/coalhearth when the cwd
-// is a subdir of the project. That directory is whatever the repo put there: a junction/symlink aimed anywhere made the
-// hook unlink those names in the TARGET. Run in a child with its cwd in the subdir, as the hooks run.
-function mopUp(sub, home) {
+// ---- a journal folder under a subfolder of the project: nothing of it is removed --------------------------------------
+test('a journal folder under a subfolder, and a link at its place, are left alone', (t) => {
+  const root = project(t);
+  const home = mk(t, 'ch-cwk137-home-');
+  const outside = mk(t, 'ch-cwk137-out-');
+  const names = ['.gitignore', 'session_handoff.json'];
   const script = 'const {containedOutputDir}=require(' + JSON.stringify(path.join(REPO, 'lib', 'contained-dir.js')) + ');process.stdout.write(String(containedOutputDir()))';
-  return spawnSync(process.execPath, ['-e', script], {
-    cwd: sub, encoding: 'utf8', timeout: 20000,
+  const resolveFrom = (cwd) => spawnSync(process.execPath, ['-e', script], {
+    cwd, encoding: 'utf8', timeout: 20000,
     env: { ...process.env, HOME: home, USERPROFILE: home, TEMP: home, TMP: home, TMPDIR: home, CLAUDE_CONFIG_DIR: '' },
   });
-}
-
-test('CWK-137: the legacy-phantom mop-up never deletes THROUGH a junction/symlink at <cwd>/.claude/coalhearth', (t) => {
-  const root = project(t);
-  const home = mk(t, 'ch-cwk137-home-');
-  const outside = mk(t, 'ch-cwk137-out-');
-  const sub = path.join(root, 'sub');
-  fs.mkdirSync(path.join(sub, '.claude'), { recursive: true });
-  for (const f of ['.gitignore', 'session_handoff.json', 'keep.txt']) fs.writeFileSync(path.join(outside, f), f);
-  if (!link(outside, path.join(sub, '.claude', 'coalhearth'), true)) { t.skip('directory symlink/junction not permitted on this volume (' + process.platform + ')'); return; }
-  const r = mopUp(sub, home);
-  assert.equal(r.status, 0, r.stderr);
-  for (const f of ['.gitignore', 'session_handoff.json', 'keep.txt']) {
-    assert.equal(fs.existsSync(path.join(outside, f)), true, f + ' outside the project is untouched');
-  }
-});
-
-test('CWK-137: the mop-up never deletes through a link ABOVE the legacy dir either (<cwd>/.claude itself linked out)', (t) => {
-  const root = project(t);
-  const home = mk(t, 'ch-cwk137-home-');
-  const outside = mk(t, 'ch-cwk137-out-');
-  const sub = path.join(root, 'sub');
-  fs.mkdirSync(sub, { recursive: true });
-  fs.mkdirSync(path.join(outside, 'coalhearth'));
-  for (const f of ['.gitignore', 'session_handoff.json']) fs.writeFileSync(path.join(outside, 'coalhearth', f), f);
-  if (!link(outside, path.join(sub, '.claude'), true)) { t.skip('directory symlink/junction not permitted on this volume (' + process.platform + ')'); return; }
-  assert.equal(mopUp(sub, home).status, 0);
-  for (const f of ['.gitignore', 'session_handoff.json']) {
-    assert.equal(fs.existsSync(path.join(outside, 'coalhearth', f)), true, f + ' outside the project is untouched');
-  }
-});
-
-test('CWK-137 (control): a REAL legacy phantom dir is still mopped up -- only the tool\'s own names, never a foreign file', (t) => {
-  const root = project(t);
-  const home = mk(t, 'ch-cwk137-home-');
-  const sub = path.join(root, 'sub');
-  const legacy = path.join(sub, '.claude', 'coalhearth');
-  fs.mkdirSync(legacy, { recursive: true });
-  for (const f of ['.gitignore', 'session_handoff.json', 'foreign.txt']) fs.writeFileSync(path.join(legacy, f), f);
-  assert.equal(mopUp(sub, home).status, 0);
-  assert.deepEqual(fs.readdirSync(legacy), ['foreign.txt'], 'own names removed, the foreign file kept, so the dir stays');
-  fs.rmSync(path.join(legacy, 'foreign.txt'));
-  fs.writeFileSync(path.join(legacy, 'session_handoff.json'), '{}');
-  assert.equal(mopUp(sub, home).status, 0);
-  assert.equal(fs.existsSync(legacy), false, 'a dir holding only the tool\'s own files is removed');
+  const own = path.join(root, 'sub', '.claude', 'coalhearth');
+  fs.mkdirSync(own, { recursive: true });
+  for (const f of names) fs.writeFileSync(path.join(own, f), f);
+  assert.equal(resolveFrom(path.join(root, 'sub')).status, 0);
+  assert.deepEqual(fs.readdirSync(own).sort(), names, 'the folder stays whole');
+  fs.mkdirSync(path.join(root, 'other', '.claude'), { recursive: true });
+  for (const f of names) fs.writeFileSync(path.join(outside, f), f);
+  if (!link(outside, path.join(root, 'other', '.claude', 'coalhearth'), true)) { t.skip('directory symlink/junction not permitted on this volume (' + process.platform + ')'); return; }
+  assert.equal(resolveFrom(path.join(root, 'other')).status, 0);
+  assert.deepEqual(fs.readdirSync(outside).sort(), names, 'the link target stays whole');
 });
 
 // ---- scripts/configure.mjs: the CLI writer (class 4) ----------------------------------------------------------
@@ -717,10 +686,8 @@ test('R20: a --global configure run that passes no CLAUDE_CONFIG_DIR never write
   assert.deepEqual(fs.readdirSync(operatorHome), [], 'the operator\'s home was not written');
 });
 
-// ---- 08e FIXBACK 2: the same class at the two remaining delete sites -------------------------------------------------------------------------------------------------------------------
-// selfCleanLegacyPhantom (lib/contained-dir.js) asked ONE realpath question and then unlinked every matching name and removed the folder; sweepOrphans (lib/resume-engine.js) pinned each
-// owned directory ONCE and then deleted many files or worktrees under it. A link swapped in after that one check redirected the deletes into the link's target. Each delete now re-asks the
-// pin. The swap is placed by wrapping fs.realpathSync.native for the ONE path the code asks about: it can land right after an answer (the window between a check and the act) or right
+// ---- the orphan sweep asks its folder pin before each delete ---------------------------------------------------------------------------------------------------------------------------
+// A link put at an owned folder while the sweep runs leaves the link's target whole. The swap is placed by wrapping fs.realpathSync.native for the ONE path the code asks about: it can land right after an answer (the window between a check and the act) or right
 // before the Nth answer (so the Nth check is the one that must see it). A directory link is a junction on Windows; a volume that refuses one is a visible skip.
 function watchRealpath(target, { swap, swapBefore = 0, swapAfter = 0 }) {
   const real = fs.realpathSync.native;
@@ -750,49 +717,6 @@ function canLinkDirs(t) {
   if (ok) removeLink(path.join(d, 'l'), d, path.join(d, 'a'));
   return ok;
 }
-const LEGACY_NAMES = ['.gitignore', 'session_handoff.json'];
-function phantomFixture(t) {
-  const cwd0 = process.cwd();
-  t.after(() => process.chdir(cwd0)); // registered FIRST so it runs before the fixture folders are removed (Windows cannot remove the folder a process stands in)
-  const root = project(t);
-  const sub = path.join(root, 'sub');
-  const legacy = path.join(sub, '.claude', 'coalhearth');
-  fs.mkdirSync(legacy, { recursive: true });
-  for (const f of LEGACY_NAMES) fs.writeFileSync(path.join(legacy, f), f);
-  const other = mk(t, 'ch-fb2-other-');
-  for (const f of [...LEGACY_NAMES, 'keep.txt']) fs.writeFileSync(path.join(other, f), 'other-' + f);
-  const { containedOutputDir } = require('../../lib/contained-dir.js');
-  process.chdir(sub);
-  return { legacy, other, run: () => containedOutputDir() };
-}
-const otherSurvives = (other) => ['.gitignore', 'session_handoff.json', 'keep.txt'].every((f) => fs.readFileSync(path.join(other, f), 'utf8') === 'other-' + f);
-
-test('FB2 phantom: a link swapped in right after the one check does not let the unlinks remove the target files', (t) => {
-  if (!canLinkDirs(t)) { t.skip('directory symlink/junction not permitted on this volume (' + process.platform + ')'); return; }
-  const { legacy, other, run } = phantomFixture(t);
-  const w = watchRealpath(legacy, { swapAfter: 1, swap: () => swapDirForLink(legacy, other) });
-  try { run(); } finally { w.restore(); }
-  assert.ok(w.swapped(), 'the swap happened');
-  assert.ok(otherSurvives(other), 'the files of the swap target are untouched');
-});
-
-test('FB2 phantom: a link swapped in between two unlinks stops the later ones (the check is asked per file)', (t) => {
-  if (!canLinkDirs(t)) { t.skip('directory symlink/junction not permitted on this volume (' + process.platform + ')'); return; }
-  const { legacy, other, run } = phantomFixture(t);
-  const w = watchRealpath(legacy, { swapBefore: 3, swap: () => swapDirForLink(legacy, other) }); // answers: 1 the top check, 2 before the first unlink, 3 before the second
-  try { run(); } finally { w.restore(); }
-  assert.ok(w.swapped(), 'the third answer was asked, i.e. a check stood before the second unlink');
-  assert.ok(otherSurvives(other), 'the files of the swap target are untouched');
-});
-
-test('FB2 phantom: the pin is asked before every delete and before the rmdir (top check + one per matching file + one before the rmdir)', (t) => {
-  const { legacy, run } = phantomFixture(t);
-  const w = watchRealpath(legacy, {});
-  try { run(); } finally { w.restore(); }
-  assert.equal(w.calls(), 1 + LEGACY_NAMES.length + 1);
-  assert.deepEqual(fs.existsSync(legacy), false, 'an ordinary phantom is still mopped and its folder removed');
-});
-
 // The trusted registry (CWK2-078): the sweep removes only what CoalHearth placed. The fixture points CLAUDE_CONFIG_DIR at a throwaway
 // folder and names the artifacts it planted there; the variable is restored when the leg ends.
 // The sweep compares native real paths. An entry is the native real path of the artifact's folder plus its own name: realpath of the

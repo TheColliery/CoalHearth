@@ -23,7 +23,7 @@ const WINDOWS = [
   ['the orphan sweep: its deletes, guarded by the registry trustedArtifacts reads (lib/resume-engine.js)', ['sweepOrphans', 'trustedArtifacts'], 'delete'],
   ['the construction mkdir of the journal folder and its re-check (lib/contained-dir.js)', ['containedOutputDir'], 'mkdir'],
   ['the self-ignore temp write, rename and unlink (lib/contained-dir.js)', ['ensureSelfIgnore'], 'unlink'],
-  ['the legacy-phantom unlinks and rmdir (lib/contained-dir.js)', ['selfCleanLegacyPhantom'], 'unlink'],
+  ['keeping a journal that cannot be used: the create, the move and the removals by name (lib/handoff-journal.js)', ['keepJournalAside'], 'move'],
   ['the update stamp: the temp create, the rename by name, and the old-stamp removal (bin/session-start.js)', ['update-check'], 'rename'],
   ['the Antigravity marker: mkdir, write and sweep unlink under os.tmpdir() (bin/ag-pre-invocation.js)', ['ag-pre-invocation'], 'unlink'],
   ['the configure writes: the config and its .bak through writeRepoFile, the legacy move to .bak, the global write (scripts/configure.mjs)', ['configure.mjs', 'writeRepoFile'], 'writes'],

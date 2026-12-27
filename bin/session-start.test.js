@@ -291,7 +291,7 @@ test('completed journal: exits 0, silent, does not touch the file', () => {
   cleanup(home, cwd);
 });
 
-test('corrupt journal: quarantines, boots clean, exits 0 silent', () => {
+test('corrupt journal: quarantines, boots clean, says where it is kept', () => {
   const { home, cwd } = sandbox();
   muteUpdate(home);
   const outDir = path.join(cwd, '.claude', 'coalhearth');
@@ -302,7 +302,7 @@ test('corrupt journal: quarantines, boots clean, exits 0 silent', () => {
   const r = runHook(cwd, home);
 
   assert.strictEqual(r.status, 0);
-  assert.strictEqual(r.stdout, '');
+  assert.strictEqual(r.stdout.trim(), `[CoalHearth] The journal could not be used (not valid JSON). It is kept as ${path.join(outDir, 'session_handoff.corrupt.json')}, and a new journal is recorded.`);
   assert.strictEqual(r.stderr, '');
   assert.strictEqual(fs.existsSync(journalPath), false);
   assert.strictEqual(fs.existsSync(path.join(outDir, 'session_handoff.corrupt.json')), true);
@@ -855,4 +855,15 @@ test('recovery: a global "false " with a space beside a project true keeps the r
   t.after(() => cleanup(home, cwd));
   assert.strictEqual(r.status, 0);
   assert.doesNotMatch(r.stdout, /Warm-Resume Recovery/, 'no recovery block: the global said no');
+});
+
+// The line the hook prints when an update check is due, word for word.
+const DUE_LINE = "[CoalHearth] [self-update due] Offer the update check; on a yes, do steps 1 and 2 of the /coalhearth:update command (`commands/update.md` in the plugin's folder) as they are written there, and check in no other way. With no network, or no answer from step 1, say so and name the update of step 2 for later (the command, or on a file-copy install the copy), without asking for it now. The hook only scheduled this.";
+test('the self-update due line reads as written here', (t) => {
+  const { home, cwd } = sandbox(); // no global config, fresh home -> the update check is due
+  t.after(() => cleanup(home, cwd));
+  const r = runHook(cwd, home);
+  assert.strictEqual(r.status, 0);
+  const line = r.stdout.split(/\r?\n/).find((l) => l.includes('[self-update due]'));
+  assert.ok(line && line.startsWith(DUE_LINE), 'the due line differs: ' + JSON.stringify(line));
 });

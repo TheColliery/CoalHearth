@@ -6,12 +6,15 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { containedOutputDir, anchorRoot, isOwnedDefaultDir, makePinCheck } = require('./contained-dir.js');
-const { readRepoFileBounded, writeTempExclusive, isContained, MAX_JOURNAL_BYTES } = require('./repo-fs.js');
+const { readRepoBytes, readRepoFileBounded, writeTempExclusive, isContained, MAX_JOURNAL_BYTES } = require('./repo-fs.js');
+const { decodeText } = require('./read-text.cjs');
 const { fitJournal } = require('./journal-cap.js');
 const { parseJournal } = require('./journal-depth.js');
 
 const JOURNAL_NAME = 'session_handoff.json';
-const CORRUPT_NAME = 'session_handoff.corrupt.json'; // forensic quarantine (shared with resume-engine.js)
+// Where a journal that cannot be used is kept, at most three. A kept copy is never written over.
+const KEPT_NAMES = Object.freeze(['session_handoff.corrupt.json', 'session_handoff.corrupt.2.json', 'session_handoff.corrupt.3.json']);
+const CORRUPT_NAME = KEPT_NAMES[0];
 const LOCK_NAME = 'session_handoff.json.lock';
 const RETRY_BASE_MS = 20; // ponytail: tiny sync backoff, not a real scheduler
 const MAX_RETRIES = 5; // hard clamp: save() runs on the PostToolUse hot-path and
@@ -46,7 +49,7 @@ const PRUNABLE_RE = /^(?:error\.log|.*\.tmp)$/;
 // Two PROCESSES are the only real concurrency
 // (Node is single-threaded; one process's saves are sequential), and a random name per write means neither
 // process ever truncates the other's temp (H6/H7). A name something else holds is refused, never written through.
-// Fail-silent boolean. Shared by save(), ResumeEngine.markResumed and _quarantine so every
+// Fail-silent boolean. Shared by save() and ResumeEngine.markResumed so every
 // journal write is atomic (a torn half-write is exactly the corruption H2 then has to clean).
 function atomicWriteJournal(dir, name, content, pinned) {
   if (typeof pinned === 'function' && !pinned()) return false; // 08c unit 2 (LOW-A): the folder is no longer the one that was checked -> write nothing
@@ -63,6 +66,68 @@ function atomicWriteJournal(dir, name, content, pinned) {
     if (temp !== null) { try { fs.rmSync(temp, { force: true }); } catch (_) {} }
     return false;
   }
+}
+
+// The journal as BYTES, then as text. `why` 'absent' is the only answer that means there is no journal. Any other `why` is a journal
+// that is there and was not read (not UTF-8, UTF-16, a NUL, a refused or changed read): its bytes are kept aside or nothing is written.
+function readJournalBytes(dir) {
+  const r = readRepoBytes(path.join(dir, JOURNAL_NAME), dir, MAX_JOURNAL_BYTES);
+  if (r.bytes === null) return { bytes: null, text: null, why: r.why };
+  const d = decodeText(r.bytes);
+  return { bytes: r.bytes, text: d.text, why: d.why };
+}
+
+// Keeps a journal that cannot be used beside the journal, and answers the kept file's name, or null when nothing was kept.
+// With its bytes: the name that already holds these very bytes, else a free name made here (exclusive create) and written through
+// that descriptor. Without them, only a journal no later read will take either (over the size bound, a link or another non-file)
+// is renamed, unopened, over a name made here. A read that may work the next time (denied, changed, another error) is left alone.
+function keepJournalAside(dir, { bytes, why }, pinned) {
+  if (!pinned()) return null;
+  if (bytes !== null) {
+    const held = KEPT_NAMES.find((name) => {
+      try { if (!fs.lstatSync(path.join(dir, name)).isFile()) return false; } catch (_) { return false; }
+      const r = readRepoBytes(path.join(dir, name), dir, MAX_JOURNAL_BYTES);
+      return r.bytes !== null && r.bytes.equals(bytes);
+    });
+    if (held) return held;
+  } else if (why !== 'too-large' && why !== 'refused') return null;
+  for (const name of KEPT_NAMES) {
+    const target = path.join(dir, name);
+    let fd;
+    try {
+      if (!pinned()) return null;
+      fd = fs.openSync(target, 'wx', 0o600);
+    } catch (err) {
+      if (err && err.code === 'EEXIST') continue;
+      return null;
+    }
+    try {
+      if (bytes !== null) {
+        fs.writeFileSync(fd, bytes);
+        fs.closeSync(fd);
+        return name;
+      }
+      fs.closeSync(fd);
+      const from = path.join(dir, JOURNAL_NAME);
+      const st = fs.lstatSync(from); // looked at once more: another run may have put an ordinary journal there since the read
+      if (!(st.isFile() && (why === 'refused' || st.size <= MAX_JOURNAL_BYTES)) && pinned()) {
+        fs.renameSync(from, target);
+        return name;
+      }
+    } catch (_) {
+      try { fs.closeSync(fd); } catch (_) {}
+    }
+    // Nothing was kept under this name: the file this call made goes again.
+    if (pinned()) { try { fs.rmSync(target, { force: true }); } catch (_) {} }
+    return null;
+  }
+  return null;
+}
+
+// The record a new journal carries of what was kept aside, for the session start to say. Only the three names count.
+function keptAsideList(prior, added) {
+  const before = prior && Array.isArray(prior.keptAside) ? prior.keptAside : [];
+  return [...before.filter((e) => e && KEPT_NAMES.includes(e.file) && typeof e.why === 'string'), ...(added ? [added] : [])].slice(-KEPT_NAMES.length);
 }
 
 class HandoffJournal {
@@ -165,10 +230,18 @@ class HandoffJournal {
     if (!this.outputDir) return false; // fail-closed: no contained dir -> nothing to write
     const release = this._acquireLock();
     try {
-      const prior = this._loadOrQuarantine();
+      let prior;
+      let added = null;
+      try {
+        prior = this._loadOrQuarantine((entry) => { added = entry; });
+      } catch (_) {
+        return false; // a journal that is there but was not read, and could not be kept aside: nothing is written over it
+      }
       let state;
       try {
         state = mergeFn(prior);
+        const keptAside = keptAsideList(prior, added);
+        if (keptAside.length) state = { ...state, keptAside };
       } catch (_) {
         return false; // a hostile prior shape must never crash the hook (fail-silent)
       }
@@ -189,7 +262,7 @@ class HandoffJournal {
    * so a writer that holds the lock longer still leaves a window; the re-read narrows that window, it
    * does not close it.
    * @param {() => boolean} pinned the caller's pin check: asked before the re-read, the same way the detect read asks it.
-   * @param {(now: string|null) => boolean} holds true while the journal is still the one decided from.
+   * @param {(now: Buffer|null) => boolean} holds true while the journal is still the one decided from; `now` is its bytes (null: absent or not read).
    * @param {() => boolean} act the write or delete; its own pin checks stay where they are.
    * @returns {boolean} whether act ran and answered true.
    */
@@ -198,7 +271,7 @@ class HandoffJournal {
     if (typeof pinned === 'function' && !pinned()) return false; // the re-read is a read through the folder: the pin is asked first
     const release = this._acquireLock();
     try {
-      const now = readRepoFileBounded(path.join(this.outputDir, JOURNAL_NAME), this.outputDir, MAX_JOURNAL_BYTES);
+      const now = readJournalBytes(this.outputDir).bytes; // the bytes as they stand (null: absent, or not read); compared as bytes, never as text
       if (typeof pinned === 'function' && !pinned()) return false; // a folder swapped while the re-read ran: its bytes are not the ones decided from
       if (!holds(now)) return false;
       return act() === true;
@@ -210,28 +283,30 @@ class HandoffJournal {
   }
 
   /**
-   * Like load(), but a CORRUPT (present-but-unparseable) journal is QUARANTINED to
-   * session_handoff.corrupt.json (preserving the bytes) before returning null — so the RMW
-   * starts fresh WITHOUT destroying the forensic evidence (H2; mirrors ResumeEngine._quarantine,
-   * which the OTHER read path already did). An absent journal -> null (a normal fresh start).
-   * Never throws.
+   * Like load(), but a journal that is there and cannot be used (not read, not JSON, not an object) is KEPT beside first
+   * (keepJournalAside) and only then answered with null, so the caller starts a new one. When it cannot be kept this THROWS,
+   * and the caller writes nothing over it. An absent journal -> null (a normal fresh start).
+   * @param {(entry: {file: string, why: string}) => void} [onKept] told the name the journal was kept under.
    */
-  _loadOrQuarantine() {
+  _loadOrQuarantine(onKept) {
     if (!this.outputDir) return null;
-    // CWK-137 (R14): bounded, contained read (see load()). Absent, refused or over-bound -> null: a fresh start, and
-    // nothing is quarantined, because only a PRESENT, in-bound, unparseable journal is "corrupt".
-    if (!this._pinned()) return null; // 14a: the pin is asked before the read, as in load(); a refused read is a fresh start that reads nothing and quarantines nothing
-    const raw = readRepoFileBounded(path.join(this.outputDir, JOURNAL_NAME), this.outputDir, MAX_JOURNAL_BYTES);
-    if (raw === null) return null;
-    try {
-      const data = parseJournal(raw);
-      return data && typeof data === 'object' && !Array.isArray(data) ? data : null;
-    } catch (_) {
-      // corrupt: preserve the bytes aside (atomic), then start fresh. save() overwrites the
-      // corrupt journal next; the quarantine keeps the evidence a plain overwrite would erase.
-      atomicWriteJournal(this.outputDir, CORRUPT_NAME, raw, this._pinned);
-      return null;
+    if (!this._pinned()) return null; // the pin is asked before the read, as in load(); a refused read is a fresh start that reads nothing and keeps nothing
+    const j = readJournalBytes(this.outputDir); // bounded, contained read (see load())
+    if (j.why === 'absent') return null;
+    let why = j.why;
+    if (j.text !== null) {
+      try {
+        const data = parseJournal(j.text);
+        if (data && typeof data === 'object' && !Array.isArray(data)) return data;
+        why = 'not-a-journal';
+      } catch (_) {
+        why = 'not-json';
+      }
     }
+    const file = keepJournalAside(this.outputDir, { bytes: j.bytes, why }, this._pinned);
+    if (file === null) throw new Error('journal not kept aside');
+    if (onKept) onKept({ file, why });
+    return null;
   }
 
   /**
@@ -387,4 +462,4 @@ class HandoffJournal {
   }
 }
 
-module.exports = { HandoffJournal, atomicWriteJournal, JOURNAL_NAME, CORRUPT_NAME };
+module.exports = { HandoffJournal, atomicWriteJournal, readJournalBytes, keepJournalAside, JOURNAL_NAME, CORRUPT_NAME, KEPT_NAMES };

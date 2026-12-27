@@ -454,50 +454,25 @@ test('PHANTOM-SLUG: no real project anywhere up to home -> no journal is manufac
   }
 });
 
-test('PHANTOM-SLUG: a subdir of a real project anchors to the project root, not the subdir; a pre-existing legacy phantom there is self-cleaned', () => {
+test('a subdir of a real project anchors to the project root, not the subdir; a journal folder there is left whole', () => {
   const home = mk();
   const projectRoot = path.join(home, 'fakeproject');
   const subCwd = path.join(projectRoot, 'sub', 'dir');
   fs.mkdirSync(path.join(projectRoot, '.git'), { recursive: true }); // the project marker
   fs.mkdirSync(subCwd, { recursive: true });
-  // Pre-plant a legacy phantom exactly where the pre-fix code would have written it.
-  const legacyDir = path.join(subCwd, '.claude', 'coalhearth');
-  fs.mkdirSync(legacyDir, { recursive: true });
-  fs.writeFileSync(path.join(legacyDir, 'session_handoff.json'), JSON.stringify({ status: 'in_progress', sessionId: 'stale' }));
+  const other = path.join(subCwd, '.claude', 'coalhearth');
+  fs.mkdirSync(other, { recursive: true });
+  const journal = JSON.stringify({ status: 'in_progress', sessionId: 'stale' });
+  fs.writeFileSync(path.join(other, 'session_handoff.json'), journal);
+  fs.writeFileSync(path.join(other, '.gitignore'), '*\n');
   try {
     const r = run(subCwd, home);
     assert.strictEqual(r.status, 0);
     assert.strictEqual(r.stderr, '');
     const anchored = path.join(projectRoot, '.claude', 'coalhearth', 'session_handoff.json');
     assert.ok(fs.existsSync(anchored), 'the journal lands at the anchored project root, not the subdir');
-    assert.ok(!fs.existsSync(path.join(legacyDir, 'session_handoff.json')), 'the legacy phantom file is self-cleaned');
-    assert.ok(!fs.existsSync(legacyDir), 'the now-empty legacy dir is removed too');
-  } finally {
-    fs.rmSync(home, { recursive: true, force: true });
-  }
-});
-
-// LOW (station-3, 2026-07-27): self-ignore plants its own `.gitignore` alongside
-// session_handoff*, so a legacy phantom created back when both the phantom-slug bug
-// AND self-ignore were live together holds BOTH files — the mop-up's unlink loop only
-// knew the session_handoff family, so `.gitignore` survived and rmdir failed ENOTEMPTY
-// forever after. RED-PROOF: drop the `.gitignore` name from selfCleanLegacyPhantom's
-// own-file check in lib/contained-dir.js and this goes red (the dir survives).
-test('PHANTOM-SLUG self-clean also removes its own leftover .gitignore, not just session_handoff*', () => {
-  const home = mk();
-  const projectRoot = path.join(home, 'fakeproject2');
-  const subCwd = path.join(projectRoot, 'sub', 'dir');
-  fs.mkdirSync(path.join(projectRoot, '.git'), { recursive: true });
-  fs.mkdirSync(subCwd, { recursive: true });
-  const legacyDir = path.join(subCwd, '.claude', 'coalhearth');
-  fs.mkdirSync(legacyDir, { recursive: true });
-  fs.writeFileSync(path.join(legacyDir, 'session_handoff.json'), JSON.stringify({ status: 'in_progress', sessionId: 'stale' }));
-  fs.writeFileSync(path.join(legacyDir, '.gitignore'), '*\n'); // planted by a past run's self-ignore
-  try {
-    const r = run(subCwd, home);
-    assert.strictEqual(r.status, 0);
-    assert.strictEqual(r.stderr, '');
-    assert.ok(!fs.existsSync(legacyDir), 'the legacy dir (including its own .gitignore) is fully removed, not left ENOTEMPTY');
+    assert.strictEqual(fs.readFileSync(path.join(other, 'session_handoff.json'), 'utf8'), journal);
+    assert.strictEqual(fs.readFileSync(path.join(other, '.gitignore'), 'utf8'), '*\n');
   } finally {
     fs.rmSync(home, { recursive: true, force: true });
   }
@@ -516,19 +491,9 @@ function cwdSpellingProbe(scriptDir, spelling) {
   return raw === physical ? `volume is case-sensitive (raw cwd "${raw}" already equals its physical spelling)` : null;
 }
 
-// SELF-CLEAN NO-DRIFT (station-3 HIGH #1, 2026-07-26). selfCleanLegacyPhantom's
-// "did drift happen" guard compared a FRESH RAW process.cwd() against a root that had
-// descended through fs.realpathSync.native. Where a volume spells one directory two
-// ways — a mis-cased cwd on any case-insensitive volume, an 8.3 alias on Windows
-// (C:\Users\RUNNER~1 on CI) — the two sides differ on the ordinary NO-DRIFT case, the
-// drift branch fires, and self-clean unlinks the session_handoff* files in the very
-// directory containedOutputDir just created: warm-resume silently dead, and an existing
-// journal/quarantine destroyed. Same bug class the pre-commit RED run caught once
-// already (comparing a value DERIVED from one side against the other) — this is that
-// bug on the axis its tests never touched.
-// RED-PROOF: restore `selfCleanLegacyPhantom(process.cwd(), rootAbs)` in
-// lib/contained-dir.js and this goes red (no journal written, quarantine unlinked).
-test('SELF-CLEAN NO-DRIFT: a non-canonically-spelled cwd is not drift — the journal it just created survives', (t) => {
+// A volume can spell one directory two ways (a mis-cased cwd on a case-insensitive volume, an 8.3 alias on Windows). Both are the
+// same project: the journal is written there and what already sits beside it stays.
+test('a non-canonically-spelled cwd is the same project — the journal it creates survives', (t) => {
   const home = mk();
   const projectRoot = path.join(home, 'project');
   const misSpelled = path.join(home, 'PROJECT'); // same physical dir, second spelling
@@ -539,8 +504,7 @@ test('SELF-CLEAN NO-DRIFT: a non-canonically-spelled cwd is not drift — the jo
       t.skip(`raw-vs-physical cwd asymmetry unavailable here — ${why}`);
       return;
     }
-    // A forensic quarantine already sitting in the journal dir: self-clean's unlink
-    // loop matches the whole `session_handoff*` family, so a false drift destroys it.
+    // A kept copy already sitting in the journal dir.
     const journalDir = path.join(projectRoot, '.claude', 'coalhearth');
     fs.mkdirSync(journalDir, { recursive: true });
     fs.writeFileSync(path.join(journalDir, 'session_handoff.corrupt.json'), '{"forensic":true}');
@@ -556,7 +520,7 @@ test('SELF-CLEAN NO-DRIFT: a non-canonically-spelled cwd is not drift — the jo
     );
     assert.ok(
       fs.existsSync(path.join(journalDir, 'session_handoff.corrupt.json')),
-      'a pre-existing quarantine must NOT be self-cleaned — there was no drift'
+      'a kept copy that was already there is still there'
     );
   } finally {
     fs.rmSync(home, { recursive: true, force: true });
