@@ -279,6 +279,7 @@ test('CWK-137: a journal that is a symlink to a file outside the output dir is r
   const dir = mk(t);
   const outside = mk(t, 'ch-cwk137-out-');
   fs.writeFileSync(path.join(outside, 'x.json'), JSON.stringify({ status: 'in_progress', sessionId: 'outside' }));
+  const before = fs.readFileSync(path.join(outside, 'x.json'));
   fs.writeFileSync(path.join(dir, 'real.json'), JSON.stringify({ status: 'in_progress', sessionId: 'inside' }));
   if (!link(path.join(outside, 'x.json'), path.join(dir, JOURNAL), false)) {
     t.skip('file symlink not permitted on this volume (' + process.platform + ') -- CI-measured on ubuntu/macOS');
@@ -286,7 +287,8 @@ test('CWK-137: a journal that is a symlink to a file outside the output dir is r
   }
   assert.equal(new HandoffJournal({ outputDirectory: dir }, dir).load(), null, 'load through an escaping link');
   assert.equal(new ResumeEngine({ outputDirectory: dir }, {}, dir).detectAbortedSession(), null, 'detect through an escaping link');
-  fs.unlinkSync(path.join(dir, JOURNAL));
+  assert.equal(fs.lstatSync(path.join(dir, 'session_handoff.corrupt.json')).isSymbolicLink(), true, 'the refused link is kept under a kept name, still a link');
+  assert.deepEqual(fs.readFileSync(path.join(outside, 'x.json')), before, 'the file it points at is byte for byte what it was');
   assert.ok(link(path.join(dir, 'real.json'), path.join(dir, JOURNAL), false));
   assert.equal(new ResumeEngine({ outputDirectory: dir }, {}, dir).detectAbortedSession().sessionId, 'inside', 'a contained link is honored');
 });
@@ -382,8 +384,7 @@ test('CWK-137 (any OS): the journal is read CONTAINED in its output dir -- a lin
     assert.equal(new ResumeEngine({ outputDirectory: dir }, {}, dir).detectAbortedSession(), null, 'detect through an escaping link');
     assert.equal(new HandoffJournal({ outputDirectory: dir }, dir)._loadOrQuarantine(), null, 'update path through an escaping link');
   } finally { restore(); }
-  assert.equal(fs.existsSync(j), false, 'the update path moved the refused link aside, so a new journal can start');
-  fs.writeFileSync(j, JSON.stringify({ status: 'in_progress', sessionId: 'seen' }));
+  fs.writeFileSync(j, JSON.stringify({ status: 'in_progress', sessionId: 'seen' }), { flag: 'wx' }); // the update path moved the refused link aside: the name is free
   fs.writeFileSync(path.join(dir, 'real.json'), JSON.stringify({ status: 'in_progress', sessionId: 'seen' })); // the contained link's target
   const restoreIn = pretendLink(j, path.join(dir, 'real.json'));
   try {
