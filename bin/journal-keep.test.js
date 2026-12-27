@@ -14,6 +14,7 @@ const { hasRootMarker } = require('../lib/project-root.js');
 const START = path.join(__dirname, 'session-start.js');
 const STEP = path.join(__dirname, 'post-tool-use.js');
 const AG = path.join(__dirname, 'ag-pre-invocation.js');
+const PROMPT = path.join(__dirname, 'user-prompt-submit.js');
 
 const NAMES = ['session_handoff.corrupt.json', 'session_handoff.corrupt.2.json', 'session_handoff.corrupt.3.json'];
 const DUE = '[CoalHearth] [self-update due]';
@@ -137,6 +138,61 @@ test('each kept copy stays, the same bytes take one name, and a fourth leaves th
   give('four {');
   same(s.journal, 'four {');
   NAMES.forEach((n, i) => same(path.join(s.dir, n), ['one {', 'two {', 'three {'][i]));
+});
+
+// The child's file system answers as if the first kept name were a link to the journal.
+function answerAsLink(s) {
+  const pre = path.join(s.home, 'answer-as-link.js');
+  put(pre, "const fs = require('node:fs'); const linked = (p) => String(p).endsWith('session_handoff.corrupt.json'); const to = (p) => String(p).replace('corrupt.', '');\n"
+    + "const lstat = fs.lstatSync; const open = fs.openSync; const real = fs.realpathSync.native;\n"
+    + "fs.lstatSync = function (p, ...rest) { const st = lstat.call(this, p, ...rest); if (linked(p)) { st.isSymbolicLink = () => true; st.isFile = () => false; } return st; };\n"
+    + "fs.realpathSync.native = (p, ...rest) => real(linked(p) ? to(p) : p, ...rest);\n"
+    + "fs.openSync = function (p, flags, ...rest) { return open.call(this, linked(p) && typeof flags === 'number' ? to(p) : p, flags, ...rest); };\n");
+  return ['--require', pre];
+}
+
+const ACTS = [['a step', (s, pre) => step(s, 'a.txt', pre)], ['a session start', (s, pre) => start(s, pre)]];
+const LINKED = '{ not json';
+
+for (const [label, act] of ACTS) {
+  test(`a link at a kept name is not a kept copy, at ${label}`, (t) => {
+    const s = sandbox(t);
+    put(s.journal, LINKED);
+    try {
+      fs.symlinkSync('session_handoff.json', path.join(s.dir, NAMES[0]), 'file');
+    } catch (err) {
+      t.skip('file links are not permitted on this volume (' + err.code + ')');
+      return;
+    }
+    act(s, []);
+    same(path.join(s.dir, NAMES[1]), LINKED);
+  });
+
+  test(`a link at a kept name is not a kept copy, at ${label} (the file system answers as a link)`, (t) => {
+    const s = sandbox(t);
+    put(s.journal, LINKED);
+    put(path.join(s.dir, NAMES[0]), 'held by the link');
+    act(s, answerAsLink(s));
+    same(path.join(s.dir, NAMES[1]), LINKED);
+  });
+
+  test(`with a hard link at a kept name, the journal's bytes stand under a name after ${label}`, (t) => {
+    const s = sandbox(t);
+    put(s.journal, LINKED);
+    fs.linkSync(s.journal, path.join(s.dir, NAMES[0]));
+    act(s, []);
+    const holds = [s.journal, ...NAMES.map((n) => path.join(s.dir, n))].filter((f) => fs.existsSync(f) && fs.readFileSync(f, 'utf8') === LINKED);
+    assert.ok(holds.length > 0, 'the bytes stand under a name');
+  });
+}
+
+test('a prompt leaves a journal that cannot be used where it is, and the next session start says it', (t) => {
+  const s = sandbox(t);
+  put(s.journal, '{ not json');
+  assert.strictEqual(run([PROMPT], s.cwd, s.home, JSON.stringify({ session_id: 's1', prompt: 'x', cwd: s.cwd })), '');
+  same(s.journal, '{ not json');
+  assert.deepStrictEqual(kept(s), []);
+  assert.strictEqual(start(s).trim(), keptLine(s.dir, 'not valid JSON', NAMES[0]));
 });
 
 for (const [label, bytes, why] of UNUSABLE) {

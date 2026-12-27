@@ -169,7 +169,7 @@ test('garbage stdin -> exit 0, no crash (Phoenix fail-silent)', () => {
   }
 });
 
-test('corrupt journal -> exit 0 silent (quarantine path shared with ResumeEngine, no crash)', () => {
+test('corrupt journal -> exit 0 silent, no crash', () => {
   const cwd = mkProject();
   const home = mk();
   try {

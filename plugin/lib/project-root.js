@@ -49,8 +49,7 @@ function isMarker(dir, marker) {
 }
 const hasRootMarker = (dir) => ROOT_MARKERS.some((m) => isMarker(dir, m));
 
-// The two names that marked a journal's folder before 2.9.7. Only the notice about a journal that is no
-// longer used asks this.
+// Only the notice about a journal that is no longer used asks for these two names.
 const hadJournalMarker = (dir) => fs.existsSync(path.join(dir, '.git')) || fs.existsSync(path.join(dir, '.coalhearth.json'));
 
 /**

@@ -26,7 +26,7 @@
 // is something new to say — the common case (nothing unsurfaced) does one journal
 // read and stops, no write, matching Phoenix #3's fast-path budget.
 const fs = require('node:fs');
-const { ResumeEngine, fence } = require('../lib/resume-engine.js');
+const { fence } = require('../lib/resume-engine.js');
 const { HandoffJournal } = require('../lib/handoff-journal.js');
 const { loadConfig } = require('../lib/load-config.js');
 const { firstString } = require('../lib/journal-step.js');
@@ -77,9 +77,8 @@ function main() {
   const config = loadConfig();
   // Cheap first read (no lock): the common case is nothing to surface, and this must
   // stay fast (Phoenix #3) since UserPromptSubmit fires on EVERY prompt.
-  const engine = new ResumeEngine(config.journal || {}, config.recovery || {});
-  const data = engine.detectAbortedSession(); // reads the LIVE journal; 'in_progress' covers a still-running session same as an aborted one
-  if (!data) return;
+  const data = new HandoffJournal(config.journal || {}).load(); // reads the LIVE journal; 'in_progress' covers a still-running session same as an aborted one
+  if (!data || data.status !== 'in_progress') return;
   // Only this session's own entries are shown. The journal can be a file a checked-out branch replaced, so an entry is this session's
   // only when the journal names this session's id and the payload carries the same id; anything else prints nothing.
   const sessionId = firstString(payload, ['session_id', 'sessionId']);

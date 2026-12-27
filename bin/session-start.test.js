@@ -857,7 +857,7 @@ test('recovery: a global "false " with a space beside a project true keeps the r
   assert.doesNotMatch(r.stdout, /Warm-Resume Recovery/, 'no recovery block: the global said no');
 });
 
-// The due line the hook prints is the canonical one: the first of the three lines of the self-update due text, word for word.
+// The line the hook prints when an update check is due, word for word.
 const DUE_LINE = "[CoalHearth] [self-update due] Offer the update check; on a yes, do steps 1 and 2 of the /coalhearth:update command (`commands/update.md` in the plugin's folder) as they are written there, and check in no other way. With no network, or no answer from step 1, say so and name the update of step 2 for later (the command, or on a file-copy install the copy), without asking for it now. The hook only scheduled this.";
 test('the self-update due line reads as written here', (t) => {
   const { home, cwd } = sandbox(); // no global config, fresh home -> the update check is due

@@ -6,7 +6,7 @@ All notable changes to CoalHearth are documented here. Format follows [Keep a Ch
 
 A journal that cannot be used is kept beside the new one, and a folder marked by its config file gets a journal
 
-The plugin dist changes in `bin/ag-pre-invocation.js`, `bin/session-start.js`, `commands/update.md`, `lib/contained-dir.js`, `lib/handoff-journal.js`, `lib/load-config.js`, `lib/one-line.js`, `lib/project-root.js`, `lib/repo-fs.js`, `lib/resume-engine.js` and `lib/state-snapshot.js`, and in the plugin's README and manifests (`.claude-plugin/plugin.json`, `plugin.json`). There is no `### Added` entry, so this is a PATCH release.
+The plugin dist changes in `bin/ag-pre-invocation.js`, `bin/session-start.js`, `bin/user-prompt-submit.js`, `commands/update.md`, `lib/contained-dir.js`, `lib/handoff-journal.js`, `lib/load-config.js`, `lib/one-line.js`, `lib/project-root.js`, `lib/repo-fs.js`, `lib/resume-engine.js` and `lib/state-snapshot.js`, and in the plugin's README and manifests (`.claude-plugin/plugin.json`, `plugin.json`). There is no `### Added` entry, so this is a PATCH release.
 
 ### Security
 - **This is a security fix.** Update now with `claude plugin update coalhearth@coalhearth`.
@@ -20,6 +20,7 @@ The plugin dist changes in `bin/ag-pre-invocation.js`, `bin/session-start.js`, `
 - **The next session start says in one line which file was kept and why, or that recording has stopped.** — test: `bin/journal-keep.test.js`
 - **A journal, task file or config with a UTF-8 byte order mark is read as its text.** — test: `lib/readers.test.js`
 - **The recovery block says when `task.md` or `AGENTS.md` is there and was not read.** — test: `lib/readers.test.js`
+- **An update stamp that is not a number, or is later than now, counts as no stamp, so the check is due.** — test: `lib/readers.test.js`
 
 ## [2.9.6] - 2026-12-27
 

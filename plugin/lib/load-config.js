@@ -45,7 +45,7 @@ function notReadLine(cwd, home, root, canonicalPath) {
   if (isInside(dir, physical(home))) return null;
   const old = findMarkedRoot(cwd, home, hasRootMarker, true);
   const moved = old && physical(old) !== physical(root);
-  // Before 2.9.7 the journal had a shorter marker list, so a folder it used then may not be the one it uses now.
+  // The folder that held the journal before may not be the one that holds it now.
   const wasAt = findMarkedRoot(cwd, home, hadJournalMarker, true);
   const nowAt = findWorkspaceRoot(cwd, home);
   const left = wasAt && (!nowAt || physical(wasAt) !== physical(nowAt)) && fs.existsSync(path.join(wasAt, '.claude', 'coalhearth', 'session_handoff.json')) ? wasAt : null;

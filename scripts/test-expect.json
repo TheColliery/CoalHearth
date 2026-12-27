@@ -60,7 +60,7 @@
     "bin/user-prompt-submit.test.js": 17,
     "bin/user-prompt-submit-identity.test.js": 9,
     "bin/ag-hooks.test.js": 41,
-    "bin/journal-keep.test.js": 24,
+    "bin/journal-keep.test.js": 31,
     "lib/temp-name.test.js": 4,
     "scripts/lib/temp-name.test.mjs": 2,
     "bin/session-start-stamp.test.js": 1,
