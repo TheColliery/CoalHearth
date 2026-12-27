@@ -10,7 +10,7 @@ The plugin dist changes in `bin/ag-pre-invocation.js`, `bin/session-start.js`, `
 
 ### Security
 - **This is a security fix.** Update now with `claude plugin update coalhearth@coalhearth`.
-- **A journal is never written over or removed unless its content was read or a copy is kept beside it.** — test: `bin/journal-keep.test.js`, `lib/readers.test.js`
+- **Before a journal is written over or removed, its content is read or a copy is kept beside it.** — test: `bin/journal-keep.test.js`, `lib/readers.test.js`
 - **The update command is worded more exactly.** — test: `scripts/update-command.test.mjs`
 
 ### Fixed
