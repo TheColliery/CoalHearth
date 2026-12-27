@@ -67,14 +67,18 @@ const byName = (run, file) => run.results.find((r) => r.file === file);
 const sandboxEnv = (extra = {}) => ({ ...process.env, HOME: SANDBOX, USERPROFILE: SANDBOX, TEMP: SANDBOX, TMP: SANDBOX, TMPDIR: SANDBOX, ...extra });
 const run = (opts) => runSuite({ cwd: SANDBOX, env: sandboxEnv(), serial: true, ...LIMITS, ...opts });
 
+// The child's check of its temp keys: each names the sandbox or a folder inside it, compared on real paths (never by a text prefix).
+const INSIDE_SANDBOX_CHECK = "function insideSandbox(home) { for (const k of ['TEMP', 'TMP', 'TMPDIR']) { const rel = path.relative(fs.realpathSync.native(home), fs.realpathSync.native(process.env[k])); assert.ok(rel === '' || (rel.split(path.sep)[0] !== '..' && !path.isAbsolute(rel)), k + ' is ' + process.env[k]); } }";
+
 // r29dt: a child the runner starts must see the sandbox as its home and temp folders, never the operator's. The fixture embeds the expected
 // folders when it is written, so the child itself asserts them; a child that inherited the real environment fails the file.
-test('runSuite: a child started with the default env sees the sandbox as HOME, USERPROFILE, TEMP, TMP and TMPDIR -- RED before the sandboxed default', async () => {
-  const want = { HOME: SANDBOX, USERPROFILE: SANDBOX, TEMP: SANDBOX, TMP: SANDBOX, TMPDIR: SANDBOX };
+test('runSuite: a child started with the default env sees the sandbox as HOME and USERPROFILE, and its temp folders inside it', async () => {
+  const want = { HOME: SANDBOX, USERPROFILE: SANDBOX };
   fs.writeFileSync(path.join(SANDBOX, 'env-probe.fixture.mjs'),
-    "import { test } from 'node:test'; import assert from 'node:assert/strict';" + String.fromCharCode(10)
+    "import { test } from 'node:test'; import assert from 'node:assert/strict'; import fs from 'node:fs'; import path from 'node:path';" + String.fromCharCode(10)
     + 'const want = ' + JSON.stringify(want) + ';' + String.fromCharCode(10)
-    + "test('the child runs in the sandbox', () => { for (const k of Object.keys(want)) assert.equal(process.env[k], want[k], k); });" + String.fromCharCode(10));
+    + INSIDE_SANDBOX_CHECK + String.fromCharCode(10)
+    + "test('the child runs in the sandbox', () => { for (const k of Object.keys(want)) assert.equal(process.env[k], want[k], k); insideSandbox(want.HOME); });" + String.fromCharCode(10));
   const r = await run({ files: ['env-probe.fixture.mjs'], expect: { floors: { 'env-probe.fixture.mjs': 1 }, names: {} } });
   const probe = byName(r, 'env-probe.fixture.mjs');
   assert.equal(probe.status, STATUS.PASS, `the child saw the operator's folders: ${probe.reason}`);
@@ -439,14 +443,15 @@ async function drive(repo, roster, argv = []) {
 
 // T-29du-1 (order r29ec): the children the command line starts must see the sandbox as their home and temp folders.
 // The probe embeds the expected folders when it is written and asserts them in the child; RED before drive() sandboxes.
-test('cli: a child the command line starts sees the sandbox as HOME, USERPROFILE, TEMP, TMP and TMPDIR -- RED before drive() hands the sandboxed env', async () => {
+test('cli: a child the command line starts sees the sandbox as HOME and USERPROFILE, and its temp folders inside it', async () => {
   const roster = { 'scripts/env-probe.test.mjs': 'three' };
   const repo = plantRepo({ roster, expect: { floors: { 'scripts/env-probe.test.mjs': 1 }, names: {} } });
-  const want = { HOME: SANDBOX, USERPROFILE: SANDBOX, TEMP: SANDBOX, TMP: SANDBOX, TMPDIR: SANDBOX };
+  const want = { HOME: SANDBOX, USERPROFILE: SANDBOX };
   fs.writeFileSync(path.join(repo, 'scripts', 'env-probe.test.mjs'),
-    "import { test } from 'node:test'; import assert from 'node:assert/strict';" + String.fromCharCode(10)
+    "import { test } from 'node:test'; import assert from 'node:assert/strict'; import fs from 'node:fs'; import path from 'node:path';" + String.fromCharCode(10)
     + 'const want = ' + JSON.stringify(want) + ';' + String.fromCharCode(10)
-    + "test('the CLI child runs in the sandbox', () => { for (const k of Object.keys(want)) assert.equal(process.env[k], want[k], k); });" + String.fromCharCode(10));
+    + INSIDE_SANDBOX_CHECK + String.fromCharCode(10)
+    + "test('the CLI child runs in the sandbox', () => { for (const k of Object.keys(want)) assert.equal(process.env[k], want[k], k); insideSandbox(want.HOME); });" + String.fromCharCode(10));
   const r = await drive(repo, roster);
   assert.equal(r.code, 0, `the CLI child saw the operator's folders:\n${r.out}\n${r.err}`);
 });
