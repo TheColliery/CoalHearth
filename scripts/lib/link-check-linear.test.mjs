@@ -1,20 +1,50 @@
-// Link extraction is linear on every input shape, and a test proves it by counting work, never by reading a clock.
-// extractLinks is a single-pass scanner with an optional counter ({ steps }, one step per character visit). This file holds:
-//   1. the work witness: its step count stays under C * text length and at most doubles when the text doubles, on the shapes
-//      that used to be quadratic and on shapes aimed at the scanner's own stop sets;
-//   2. that witness goes red on a deliberately quadratic stand-in (a copy of the scanner whose label or target does not stop at
-//      a bracket, the two reads the previous pattern had), and on the previous pattern itself, so it can fail;
-//   3. an ordinary-link check of the forms the scanner reads.
-// Ported from CoalMine's scripts/lib/link-check-linear.test.mjs (3.23.9). The repository .md walk and the differential leg are dropped.
-// Zero-dep (node:test + built-ins), scripts-quality.md section 2; testing.md Determinism: no clock.
+// The link reader stays fast on hostile input: a test measures its time at a fixed size, against one named bound, and shows the
+// same measurement goes red on a quadratic stand-in. The reader is the canon's links(); its own ordinary-link forms are the
+// canon's link-check.test.mjs, so this file holds the cost only.
+//
+// The clock is read here on purpose, as the head ordered for 65h10. The bound is the margin the numbers below leave, not a
+// timing claim about this box: the reader is far under it, and the stand-in is far over it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { extractLinks, stripCode } from './link-check.mjs';
+import { links } from './link-check.mjs';
 
-// The pattern extractCitations ran before the scanner: a label run from every '[' to the next ']' or newline. Its work is
-// modelled as that run's characters (the regex engine exposes no counter), so the model is the witness's stand-in for the old shape.
-const PREVIOUS_LINK_RE = /!?\[[^\]\n]*\]\(([^)\n]+)\)/g;
-const previousShape = (text, counter) => {
+// Measured here on 2026-12-29 (Node 26.15.1, Windows, a busy box): links() on all ten shapes at HOSTILE_CHARS took 0.49 s in
+// total (the first test below). The quadratic stand-in took 2.84 s at STAND_IN_CHARS, which scales to about 45 s at HOSTILE_CHARS.
+// BOUND_MS sits between the two: about twenty times the whole reader run, about a fifth of the scaled stand-in.
+const HOSTILE_CHARS = 160000;
+const STAND_IN_CHARS = 40000;
+const BOUND_MS = 10000;
+
+// Every shape is exactly HOSTILE_CHARS characters long.
+const fill = (unit) => unit.repeat(Math.ceil(HOSTILE_CHARS / unit.length)).slice(0, HOSTILE_CHARS);
+const open = (prefix) => (prefix + 'x'.repeat(HOSTILE_CHARS)).slice(0, HOSTILE_CHARS);
+const SHAPES = {
+  'the unclosed "[" run': fill('['),
+  'the "[](" run, with no ")" anywhere': fill('[]('),
+  'the "[a](" run, with no ")" anywhere': fill('[a]('),
+  'nested brackets that never close': fill('[[a]('),
+  'many closed links': fill('[a](b) '),
+  'a title that never closes': open('[](a "'),
+  'a white space run after a target that does not close': open('[](a' + ' '.repeat(HOSTILE_CHARS)),
+  'a title that closes without ")" after every start': fill('[](a "t"x'),
+  'a single-quoted title that never closes': open("[](a '"),
+  'an angle-bracket destination that never closes': open('[](<'),
+};
+
+const elapsedMs = (run) => { const t0 = performance.now(); run(); return performance.now() - t0; };
+
+test(`links() finishes every hostile shape of ${HOSTILE_CHARS} characters inside ${BOUND_MS} ms`, () => {
+  for (const [name, text] of Object.entries(SHAPES)) {
+    assert.equal(text.length, HOSTILE_CHARS, name);
+    const ms = elapsedMs(() => links(text));
+    assert.ok(ms < BOUND_MS, `${name}: ${Math.round(ms)} ms for ${HOSTILE_CHARS} characters, bound ${BOUND_MS} ms`);
+  }
+});
+
+// A quadratic stand-in, the shape the previous pattern had: every '[' rescans to the next ']' or line end. It is timed at the
+// smaller STAND_IN_CHARS; its time, scaled by the square of the size ratio, must be over BOUND_MS at HOSTILE_CHARS. If it is not,
+// the measurement cannot tell a quadratic reader from a linear one, and the test goes red.
+function previousShape(text) {
   const n = text.length;
   let steps = 0;
   for (let p = 0; p < n; p++) {
@@ -23,101 +53,15 @@ const previousShape = (text, counter) => {
     let j = p + 1;
     while (j < n && text[j] !== ']' && text[j] !== '\n') { steps++; j++; }
   }
-  if (counter) counter.steps += steps;
-  return [];
-};
-
-// C is the most character visits per input character the witness accepts. The scanner visits a character once to find a start,
-// once in a label, target or title run, so it measures at most 2 per character; 6 leaves room and still fails a quadratic
-// scan at these sizes. SLACK covers a fixed handful of steps at both sizes.
-const C = 6;
-const SLACK = 64;
-const SIZES = [4096, 8192];
-
-function work(extract, text) {
-  const counter = { steps: 0 };
-  extract(text, counter);
-  return { steps: counter.steps, length: text.length };
+  return steps;
 }
 
-// Returns '' when the extractor is linear on the shape at both sizes, else the first thing that is not.
-function witness(extract, name, build) {
-  const small = work(extract, build(SIZES[0]));
-  const large = work(extract, build(SIZES[1]));
-  if (small.steps < 1 || large.steps < 1) return `${name}: no steps counted (${small.steps}, ${large.steps}): the extractor does not count its work`;
-  if (small.steps > C * small.length) return `${name}: ${small.steps} steps for ${small.length} characters, over ${C} per character`;
-  if (large.steps > C * large.length) return `${name}: ${large.steps} steps for ${large.length} characters, over ${C} per character`;
-  if (large.steps > 2 * small.steps + SLACK) return `${name}: ${small.steps} steps became ${large.steps} when the text went from ${small.length} to ${large.length} characters`;
-  return '';
-}
-
-const SHAPES = {
-  'the unclosed "[" run': (n) => '['.repeat(n),
-  'the "[](" run, with no ")" anywhere': (n) => '[]('.repeat(n),
-  'the "[a](" run, with no ")" anywhere': (n) => '[a]('.repeat(n),
-  'nested brackets that never close': (n) => '[[a]('.repeat(n),
-  'many closed links': (n) => '[a](b) '.repeat(n),
-  'a title that never closes': (n) => '[](a "' + 'x'.repeat(4 * n),
-  'a white space run after a target that does not close': (n) => '[](a' + ' '.repeat(4 * n) + 'x',
-  'a title that closes without ")" after every start': (n) => '[](a "t"x'.repeat(n),
-  'a single-quoted title that never closes': (n) => "[](a '" + 'x'.repeat(4 * n),
-  'an angle-bracket destination that never closes': (n) => '[](<' + 'x'.repeat(4 * n),
-};
-
-test('extractLinks work is linear in the text: steps stay under C per character and at most double when the text doubles', () => {
-  for (const [name, build] of Object.entries(SHAPES)) {
-    assert.equal(witness(extractLinks, name, build), '', name);
-  }
+test(`the timing bound goes red on a quadratic stand-in: ${STAND_IN_CHARS} characters, scaled to ${HOSTILE_CHARS}, is over ${BOUND_MS} ms`, () => {
+  const ms = elapsedMs(() => previousShape('['.repeat(STAND_IN_CHARS)));
+  const scaled = ms * (HOSTILE_CHARS / STAND_IN_CHARS) ** 2;
+  assert.ok(scaled > BOUND_MS, `the stand-in scales to ${Math.round(scaled)} ms, which does not exceed the bound: the witness could not catch a quadratic reader`);
 });
 
-// Quadratic stand-ins: a copy of the scanner whose label, or whose target, does not stop at a bracket. Each start then rescans
-// to the end of the text, the way the two reads of the previous pattern did. A witness red here is the proof the witness can fail.
-function standIn({ labelStopsAtBracket, targetStopsAtBracket }) {
-  return (text, counter) => {
-    const s = stripCode(text);
-    const n = s.length;
-    let steps = 0;
-    for (let p = 0; p < n; p++) { // every opening bracket starts a fresh read, the way the previous pattern did
-      steps++;
-      if (s[p] !== '[') continue;
-      let j = p + 1;
-      while (j < n && (labelStopsAtBracket ? s[j] !== '[' && s[j] !== ']' : s[j] !== ']')) { steps++; j++; }
-      if (j >= n || s[j] !== ']' || j + 1 >= n || s[j + 1] !== '(') continue;
-      let e = j + 2;
-      while (e < n && s[e] !== ')' && !/\s/.test(s[e]) && (!targetStopsAtBracket || (s[e] !== '[' && s[e] !== ']'))) { steps++; e++; }
-    }
-    counter.steps += steps;
-    return [];
-  };
-}
-
-test('the work witness goes red on a quadratic stand-in whose label does not stop at a bracket', () => {
-  const v = witness(standIn({ labelStopsAtBracket: false, targetStopsAtBracket: true }), 'the unclosed "[" run', SHAPES['the unclosed "[" run']);
-  assert.notEqual(v, '', 'a label that rescans to the next closing bracket must fail the witness');
-});
-
-test('the work witness goes red on a quadratic stand-in whose target does not stop at a bracket', () => {
-  const v = witness(standIn({ labelStopsAtBracket: true, targetStopsAtBracket: false }), 'the "[](" run', SHAPES['the "[](" run, with no ")" anywhere']);
-  assert.notEqual(v, '', 'a target that runs across brackets must fail the witness');
-});
-
-test('the work witness goes red on the previous pattern\'s shape: the unclosed "[" run is quadratic under it', () => {
-  const v = witness(previousShape, 'the unclosed "[" run', SHAPES['the unclosed "[" run']);
-  assert.notEqual(v, '', 'the previous shape must fail the witness, or the witness proves nothing about the port');
-});
-
-test('the work witness goes red on an extractor that counts nothing, so it cannot pass vacuously', () => {
-  const uncounted = (text) => text.match(PREVIOUS_LINK_RE) || [];
-  assert.notEqual(witness(uncounted, 'many closed links', SHAPES['many closed links']), '', 'an extractor that leaves the counter at zero must fail');
-});
-
-test('extractLinks still finds an ordinary link, an image, a link after an unclosed bracket, and the title and angle-bracket forms', () => {
-  assert.deepEqual(extractLinks('see [docs](./a.md) and ![logo](./img/b.png) and [x [y](./c.md) tail').map((l) => l.target), ['./a.md', './img/b.png', './c.md']);
-  assert.deepEqual(extractLinks('[unclosed\n\nlater [y](./d.md)').map((l) => l.target), ['./d.md']);
-  assert.deepEqual(extractLinks('[![badge](./badge.svg)](./home.md)').map((l) => l.target), ['./badge.svg']);
-  assert.deepEqual(extractLinks('[t](./a.md "a title") and [u](./b.md "second")').map((l) => l.target), ['./a.md', './b.md']);
-  assert.deepEqual(extractLinks("[t](./a.md 'a title') and [u](./b.md 'it\"s')").map((l) => l.target), ['./a.md', './b.md']);
-  assert.deepEqual(extractLinks('[v](./c.md \n"x")').map((l) => l.target), [], 'a title after a line break is not part of the link');
-  assert.deepEqual(extractLinks('[x](<./a b.md>) and [y](<./c.md> "t")').map((l) => l.target), ['./a b.md', './c.md']);
-  assert.deepEqual(extractLinks('[x](<>) and [y](<a\nb>)').map((l) => l.target), [], 'an empty or line-broken angle destination is not a link');
+test('links() reads an ordinary link, a picture and a titled link, each once', () => {
+  assert.deepEqual(links('see [docs](./a.md) and ![logo](./img/b.png) and [t](./c.md "a title")').map((l) => l.to), ['./a.md', './img/b.png', './c.md']);
 });

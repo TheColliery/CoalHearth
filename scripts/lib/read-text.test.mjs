@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert';
 import { createRequire } from 'node:module';
 import path from 'node:path';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { FORMS } from './read-text-forms.mjs';
 
@@ -48,4 +49,9 @@ test('DECODE_REFUSALS names exactly the four refusals, frozen, the same through 
   assert.deepStrictEqual([...viaRequire.DECODE_REFUSALS], ['too-large', 'utf-16', 'nul-byte', 'not-utf-8']);
   assert.deepStrictEqual([...viaImport.DECODE_REFUSALS], [...viaRequire.DECODE_REFUSALS]);
   assert.ok(Object.isFrozen(viaRequire.DECODE_REFUSALS));
+});
+
+// The room's decoder and the canon's copy are one file: a change to either must show here, not in a later sync.
+test('lib/read-text.cjs and scripts/lib/read-text.cjs hold the same bytes', () => {
+  assert.ok(readFileSync(path.join(REPO, 'lib', 'read-text.cjs')).equals(readFileSync(path.join(REPO, 'scripts', 'lib', 'read-text.cjs'))));
 });
