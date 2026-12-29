@@ -11,7 +11,7 @@
 //   2. A COUNT FLOOR for every file the room lists in scripts/test-expect.json `floors`: the file must report at least that many tests (`# tests N`). A test that vanished
 //      from a file that still exits 0 (a `process.exit(0)` after the first test, a deleted leg) takes the count below its floor and the file is FAIL. A floor is a MINIMUM:
 //      adding tests never trips it, removing tests does until a person lowers it on purpose (a ratchet, never a target).
-//   3. A NAMES MANIFEST for the files listed in `names` (the census and the secret scanners, whose legs are generated per vector): the file must report EVERY listed
+//   3. A NAMES MANIFEST for the files listed in `names` (the census, whose legs are generated per vector): the file must report EVERY listed
 //      top-level test name. These files run one at a time AFTER the waves, because wave-run keeps the TAP of a failing file only and this layer needs the names of a passing
 //      one; one child at a time never exceeds the machine bound. A name in the run that the manifest does not list is reported, not failed (a new test is never a defect).
 // Every roster file must have exactly one of the two entries, and neither list may name a file outside the roster: the manifest drifts loudly in both directions, like the roster.
