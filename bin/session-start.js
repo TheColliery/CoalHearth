@@ -21,7 +21,7 @@ const { loadConfig, configNotices } = require('../lib/load-config.js');
 // Self-update is kind-1 (series-standard, mirrors the CoalBoard/CoalTipple conductor):
 // the HOOK only SCHEDULES (a throttled, crash-safe stamp — written BEFORE the directive
 // prints, so a crash never re-nags; no network ever, Phoenix #7); the AGENT verifies the
-// latest tag online (the /coalhearth:update procedure) and offers the update.
+// newest release online (the /coalhearth:update procedure) and offers the update.
 function updateDue(config) {
   try {
     const u = (config && config.update) || {};

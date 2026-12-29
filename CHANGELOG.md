@@ -2,6 +2,17 @@
 
 All notable changes to CoalHearth are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow SemVer (the canonical version lives in `.claude-plugin/plugin.json`).
 
+## [2.9.8] - 2026-12-29
+
+The update check runs no git. Update now with `claude plugin update coalhearth@coalhearth`.
+
+The plugin dist changes in `bin/session-start.js` and `commands/update.md`, and in the plugin's README and manifests (`.claude-plugin/plugin.json`, `plugin.json`). There is no `### Added` entry, so this is a PATCH release.
+
+### Changed
+- **The update check reads the releases address and runs no git.** — test: `scripts/update-command.test.mjs`
+- **The update check reads the installed version from the copy of the plugin that runs.** — test: `scripts/update-command.test.mjs`
+- **The README's transcript sentence names Claude Code's own `cleanupPeriodDays` setting.**
+
 ## [2.9.7] - 2026-12-27
 
 A journal that cannot be used is kept beside the new one, and a folder marked by its config file gets a journal
