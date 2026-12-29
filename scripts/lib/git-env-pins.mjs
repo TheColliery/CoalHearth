@@ -4,7 +4,7 @@
 //
 // WHAT IS PINNED, and why each is a carrier we cannot route through the room's gitEnv() (derived in 09a from the canon census's own output over this tree, never from the old rows):
 //   - scripts/lib/git-env.test.mjs: the hazard proof feeds a deliberately poisoned GIT_DIR into a sandbox to reproduce the incident (CWK-133), so its env is `env || gitEnv(root)` on purpose.
-//   - scripts/secret-gate.mjs (.github blob 675818d00324, canon 3973e88): a byte-equal org carrier whose own gitEnv keeps GIT_INDEX_FILE (a commit is made from that index), a GIT_ name the rule does not accept.
+//   - scripts/secret-gate.mjs (.github blob b91dc4bcfcab, canon 84b6f393): a byte-equal org carrier whose own gitEnv keeps GIT_INDEX_FILE (a commit is made from that index), a GIT_ name the rule does not accept.
 //   - (scripts/secret-gate.test.mjs had a row at .github blob 71452210, a carrier whose own gitEnv named GIT_CONFIG_GLOBAL; the canon rewrote it to named keys at 2f066650 and the room
 //     adopted that blob in 09a, so the canon census reads it with no row.)
 //   - (scripts/secret-scan.test.mjs, the scanner source named at the canon, .github 78c53e6, had a row at blob d0db994d: its own gitEnv filtered the GIT_ family out of a copy of the environment, which the census
@@ -16,7 +16,7 @@ import { gitBlobId } from './git-env-census.mjs';
 
 export const GIT_ENV_PINS = [
   { rel: 'scripts/lib/git-env.test.mjs', blob: '9fd6fa87ecd16e2b393953d6b038d46e3b8f678f', why: 'the hazard proof feeds a deliberately poisoned GIT_DIR into a sandbox to reproduce the incident' },
-  { rel: 'scripts/secret-gate.mjs', blob: '675818d00324205bb99234cdd365696b3190041c', why: 'a byte-equal org carrier whose own gitEnv keeps GIT_INDEX_FILE, the index a commit is made from' },
+  { rel: 'scripts/secret-gate.mjs', blob: 'b91dc4bcfcaba12c9822b3bbe0e6aaf6d9ba24fb', why: 'a byte-equal org carrier whose own gitEnv keeps GIT_INDEX_FILE, the index a commit is made from' },
 ];
 
 const CODE_EXT = /\.(mjs|cjs|js)$/;
