@@ -7,9 +7,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const STEP_ONE = ["1. **Check.** Read the newest published version from the repository's GitHub releases page or API. If only git is at hand, change to your home folder first (in cmd with `cd /d \"%USERPROFILE%\"`) and, only if that worked, run `git --git-dir=/dev/null ls-remote --refs --tags --sort=-v:refname https://github.com/TheColliery/CoalHearth.git` there, in the same shell call; in PowerShell or cmd on Windows, run the same line with `--git-dir=NUL` instead. Never run it from the folder of the project you are working in; where that is your home folder, do not ask git: step 1 has no answer.","   Compare the newest `vX.Y.Z` with the `version` in the installed plugin's own `.claude-plugin/plugin.json` (the plugin's folder, never the project's)."].join('\n');
+const STEP_ONE = ["1. **Check.** Read the newest published version at `https://api.github.com/repos/TheColliery/CoalHearth/releases/latest` (its `tag_name`), with your web-fetch tool, or with `curl` where you have none. Run no `git` for this check, from any folder. If that address gives no answer, step 1 has no answer.","   Compare the newest `vX.Y.Z` with the `version` in `${CLAUDE_PLUGIN_ROOT}/.claude-plugin/plugin.json`: that is the copy that runs. A marketplace folder, a clone and the project's own folder hold other copies, which may be newer: do not read the version there. If this line still shows the name with its dollar sign and no path, your agent does not fill it in: use the folder from which this command was loaded."].join('\n');
 const FILES = ['commands/update.md', 'plugin/commands/update.md'];
-const OPENING = "Kind-1 self-update — the **agent** verifies (online), the **hook** only schedules (it never networks). With no network, or no answer from step 1, say so and name the update of step 2 for later (the command, or on a file-copy install the copy), without asking for it now; step 3 needs no network. Never assume git, a network or a version.";
+const OPENING = "Kind-1 self-update — the **agent** verifies (online), the **hook** only schedules (it never networks). With no network, or no answer from step 1, say so and name the update of step 2 for later (the command, or on a file-copy install the copy), without asking for it now; step 3 needs no network. Never assume a network or a version.";
 
 // The step runs from its first line up to the line that opens step two.
 function stepOne(text) {
@@ -35,5 +35,10 @@ for (const rel of FILES) {
   test(`the update command has no second check step (${rel})`, () => {
     const text = fs.readFileSync(path.join(REPO, rel), 'utf8');
     assert.equal(text.split('**Check.**').length - 1, 1);
+  });
+
+  test(`the update command's check step names no git command line (${rel})`, () => {
+    const step = stepOne(fs.readFileSync(path.join(REPO, rel), 'utf8')) ?? '';
+    assert.doesNotMatch(step, /ls-remote|--git-dir/);
   });
 }

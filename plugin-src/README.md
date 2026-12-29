@@ -40,7 +40,9 @@ The resume-time orphan sweep, which would remove a leftover worker folder or pro
 
 ## What is fetched or sent
 
-Nothing is sent, and the hooks make no network call. The update check is not a hook. It runs when you run `/coalhearth:update`, or when you accept the agent's offer of a check that is due (14 days by default). The agent then reads the newest published version from this repository's GitHub releases page or API, or, if only git is available, asks git from your home folder, and offers the update. It installs nothing by itself. Set `update.updateMode` to `off` to turn the reminder off. Nothing is uploaded, and CoalHearth collects no telemetry.
+Nothing is sent, and the hooks make no network call. The update check is not a hook. It runs when you run `/coalhearth:update`, or when you accept the agent's offer of a check that is due (14 days by default). The agent then reads the newest published version from GitHub's releases API and offers the update. It installs nothing by itself. Set `update.updateMode` to `off` to turn the reminder off. Nothing is uploaded, and CoalHearth collects no telemetry.
+
+The update check reads the newest release. For up to about an hour around a release the plugin manager may already offer the newer version.
 
 ## Data handling
 
@@ -54,7 +56,7 @@ Nothing is sent, and the hooks make no network call. The update check is not a h
 
 1. **A session cut off by a limit or a crash.** Start a new session in the same project. The recovery block appears in the session context, with the goal, the checklist, the files you touched and any subagent call that had resolved. Check it against `git status` before you continue.
 2. **Checking what the journal holds.** Run `/coalhearth:stats`. It reads the journal and prints a table of its state and whether this session resumed. It changes no file.
-3. **Checking for a newer version.** Run `/coalhearth:update`. It compares the latest published tag with the installed version and offers `claude plugin update coalhearth@coalhearth`. It applies nothing itself.
+3. **Checking for a newer version.** Run `/coalhearth:update`. It compares the newest published release with the installed version and offers `claude plugin update coalhearth@coalhearth`. It applies nothing itself.
 4. **A folder without git.** Create `.claude/coal/coalhearth.json` containing `{}` in the folder the session starts in, or run `git init` in that folder, so the journal is written there.
 
 ## Commands

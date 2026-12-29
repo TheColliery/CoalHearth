@@ -49,7 +49,8 @@ CoalHearth **reduces the damage** of a session interruption—it does **not** pr
 
 - The recovery journal is a **best-effort snapshot**, not a guarantee it's still accurate—code may have moved since the last save, which is exactly why the recovery block tells the agent to verify against git.
 - Work done by **fanned-out workers** that die on a limit is still **unrecoverable in content**—a dead subagent journals nothing of its own. What changed (issue #13): if the subagent's tool call itself SUCCEEDED (even when its own report says failed), the parent's journal now records that outcome + a short self-reported snippet—enough to price a revive-or-defer decision. A subagent whose tool call never succeeds (a true mid-dispatch death, or a call that fails) leaves no record at all, and the next `SessionStart` does not show it either.
-- Claude Code keeps its own session transcript, but **retention is version-dependent, not the guaranteed 30 days its docs suggest**—a transcript can be garbage-collected early, before you `--resume` it. CoalHearth's journal is a separate, local net that doesn't depend on it, and the recovery block flags a transcript that's already gone.
+- Claude Code keeps its own session transcript only for a time: its `cleanupPeriodDays` setting governs that, and a transcript can be gone when you want it. CoalHearth's journal is a separate, local net that doesn't depend on it, and the recovery block flags a transcript that's already gone.
+- The update check reads the newest release. For up to about an hour around a release the plugin manager may already offer the newer version.
 
 Honest sell: **less lost work on an interruption**—not a limit-proof session.
 
