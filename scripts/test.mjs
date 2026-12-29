@@ -5,10 +5,9 @@
 //
 // 08e RUNNER BUILD: the suite is judged by what the TAP says, never by an exit code alone (testing.md: a gate judges a run by the TAP test names it expects).
 //   - Each file runs as its own `node --test --test-reporter=tap --test-force-exit` child. The files with a count floor go through scripts/lib/wave-run.mjs (the canon, BB-87), the next
-//     file admitted only while a fresh machine reading says BREATHE; a file that exits 0 before its tests registered is VACUOUS, not a pass. The files with a NAMES list (the census and the
-//     two secret scanners) are NOT in the waves: scripts/lib/suite-run.mjs runs them one at a time AFTER the waves (runPinned), keeping each one's TAP, with no machine reading before
+//     file admitted only while a fresh machine reading says BREATHE; a file that exits 0 before its tests registered is VACUOUS, not a pass. The files with a NAMES list (the census) are NOT in the waves: scripts/lib/suite-run.mjs runs them one at a time AFTER the waves (runPinned), keeping each one's TAP, with no machine reading before
 //     them, under the same heap cap, per-file clock and whole-run deadline.
-//   - scripts/test-expect.json holds a count FLOOR for every file, or, for the census and the secret scanners, the NAMES the file must report (scripts/lib/suite-run.mjs).
+//   - scripts/test-expect.json holds a count FLOOR for every file, or, for the census, the NAMES the file must report (scripts/lib/suite-run.mjs).
 //   - The whole run has a deadline that kills the process TREE of every running child, and (09b) each file has its own wall clock, --file-clock-ms: a file that hangs before its first
 //     test is FAIL at its own clock and the rest of the roster still runs, where the deadline alone would end the whole run.
 //   `node scripts/test.mjs --names <file>` prints the top-level test names of one file, to keep the manifest.
@@ -47,7 +46,13 @@ const TESTS = [
   'scripts/lib/git-env-census.test.mjs',
   'scripts/git-env-pins.test.mjs',
   'scripts/secret-scan.test.mjs',
+  'scripts/secret-scan-2.test.mjs',
+  'scripts/secret-scan-3.test.mjs',
   'scripts/secret-gate.test.mjs',
+  'scripts/secret-gate-2.test.mjs',
+  'scripts/secret-gate-3.test.mjs',
+  'scripts/secret-gate-4.test.mjs',
+  'scripts/secret-gate-5.test.mjs',
   'scripts/release-notes.test.mjs',
   'scripts/verify-release-shape.test.mjs',
   'scripts/lib/release-shape.test.mjs',
@@ -57,6 +62,7 @@ const TESTS = [
   'scripts/security-doc.test.mjs',
   'scripts/lib/engine.test.mjs',
   'scripts/lib/wave-run.test.mjs',
+  'scripts/lib/test-teardown.test.mjs',
   'scripts/lib/suite-run.test.mjs',
   'scripts/build-plugin.test.mjs',
   'scripts/hooks-exec-form.test.mjs',
@@ -114,6 +120,9 @@ const FILE_CLOCK_MS = 480000;
 async function main() {
   let suite;
   try {
+    const { underOuterClock, OUTER_MARGIN_MS } = await import(pathToFileURL(path.join(repo, 'scripts/lib/wave-run.mjs')).href);
+    const outer = underOuterClock(import.meta.url, DEADLINE_MS + OUTER_MARGIN_MS);
+    if (outer) { process.exitCode = await outer; return; }
     suite = await import(pathToFileURL(path.join(repo, 'scripts/lib/suite-run.mjs')).href);
   } catch (e) {
     console.error(`test runner: cannot load scripts/lib/suite-run.mjs (${e && e.code ? e.code : e.message}). Restore it from git; the suite is not run without its judge.`);
