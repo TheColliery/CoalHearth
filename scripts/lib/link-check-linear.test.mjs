@@ -2,18 +2,19 @@
 // same measurement goes red on a quadratic stand-in. The reader is the canon's links(); its own ordinary-link forms are the
 // canon's link-check.test.mjs, so this file holds the cost only.
 //
-// The clock is read here on purpose, as the head ordered for 65h10. The bound is the margin the numbers below leave, not a
-// timing claim about this box: the reader is far under it, and the stand-in is far over it.
+// The clock is read here on purpose. The bound is the margin the numbers below leave, not a timing claim about this box:
+// the reader is far under it, and the stand-in is far over it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { links } from './link-check.mjs';
 
-// Measured here on 2026-12-29 (Node 26.15.1, Windows, a busy box): links() on all ten shapes at HOSTILE_CHARS took 0.49 s in
-// total (the first test below). The quadratic stand-in took 2.84 s at STAND_IN_CHARS, which scales to about 45 s at HOSTILE_CHARS.
-// BOUND_MS sits between the two: about twenty times the whole reader run, about a fifth of the scaled stand-in.
+// Measured here on 2026-12-29 (Node 26.15.1, Windows, a busy box), in two runs: links() on all ten shapes at HOSTILE_CHARS took
+// 0.49 to 0.51 s in total (the first test below). The quadratic stand-in took 2.8 to 3.7 s at STAND_IN_CHARS, which scales to
+// about 45 to 60 s at HOSTILE_CHARS. BOUND_MS sits between the two: about ten times the whole reader run, about a ninth to a
+// twelfth of the scaled stand-in.
 const HOSTILE_CHARS = 160000;
 const STAND_IN_CHARS = 40000;
-const BOUND_MS = 10000;
+const BOUND_MS = 5000;
 
 // Every shape is exactly HOSTILE_CHARS characters long.
 const fill = (unit) => unit.repeat(Math.ceil(HOSTILE_CHARS / unit.length)).slice(0, HOSTILE_CHARS);
