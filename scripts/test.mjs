@@ -57,6 +57,7 @@ const TESTS = [
   'scripts/security-doc.test.mjs',
   'scripts/lib/engine.test.mjs',
   'scripts/lib/wave-run.test.mjs',
+  'scripts/lib/test-teardown.test.mjs',
   'scripts/lib/suite-run.test.mjs',
   'scripts/build-plugin.test.mjs',
   'scripts/hooks-exec-form.test.mjs',
@@ -114,6 +115,9 @@ const FILE_CLOCK_MS = 480000;
 async function main() {
   let suite;
   try {
+    const { underOuterClock, OUTER_MARGIN_MS } = await import(pathToFileURL(path.join(repo, 'scripts/lib/wave-run.mjs')).href);
+    const outer = underOuterClock(import.meta.url, DEADLINE_MS + OUTER_MARGIN_MS);
+    if (outer) { process.exitCode = await outer; return; }
     suite = await import(pathToFileURL(path.join(repo, 'scripts/lib/suite-run.mjs')).href);
   } catch (e) {
     console.error(`test runner: cannot load scripts/lib/suite-run.mjs (${e && e.code ? e.code : e.message}). Restore it from git; the suite is not run without its judge.`);
