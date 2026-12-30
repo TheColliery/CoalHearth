@@ -2,6 +2,21 @@
 
 All notable changes to CoalHearth are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow SemVer (the canonical version lives in `.claude-plugin/plugin.json`).
 
+## [2.9.9] - 2026-12-30
+
+Your own `.gitignore` in the journal folder is left as it is. Update now with `claude plugin update coalhearth@coalhearth`.
+
+A project whose `.claude/coalhearth/.gitignore` does not surely keep that whole folder out of git has no journal until its owner acts; 2.9.8 wrote over that file. Each session start says so and names two ways out.
+
+The plugin dist changes in `lib/contained-dir.js`, `lib/resume-engine.js`, `bin/session-start.js`, `bin/ag-pre-invocation.js`, and in the plugin's README and manifests (`.claude-plugin/plugin.json`, `plugin.json`). There is no `### Added` entry, so this is a PATCH release.
+
+### Changed
+- **The tool never writes over, moves or removes a `.gitignore` it finds there.** One that keeps the whole folder out of git is used as it is. Beside any other, no step is recorded until you make it a plain UTF-8 file of at most 4,096 bytes with `*` as its last line, or remove it so that the tool writes its own. — test: `lib/self-ignore.test.js`, `scripts/self-ignore-git.test.mjs`
+- **A journal that already stands in that folder is still read at the session start**, and it is left unchanged until the folder can be used. — test: `lib/self-ignore.test.js`
+
+### Fixed
+- **When several hooks start together in a new project, the journal folder is ready for each of them.** — test: `lib/self-ignore.test.js`
+
 ## [2.9.8] - 2026-12-29
 
 The update check runs no git. Update now with `claude plugin update coalhearth@coalhearth`.

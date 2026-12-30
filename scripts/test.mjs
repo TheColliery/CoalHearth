@@ -80,6 +80,8 @@ const TESTS = [
   'lib/project-root-owner.test.js',
   'lib/one-line.test.js',
   'lib/contained-dir.test.js',
+  'lib/self-ignore.test.js',
+  'scripts/self-ignore-git.test.mjs',
   'lib/temp-name.test.js',
   'lib/repo-fs.test.js',
   'lib/readers.test.js',
