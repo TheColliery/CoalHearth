@@ -73,7 +73,7 @@ The hooks are zero-dependency, make no network call, start no child process, fai
   - the disk-quota prune (`_pruneOldLogs`): a stat, then an `unlink` by name;
   - the orphan sweep (`sweepOrphans`): its deletes, guarded by the registry that `trustedArtifacts` reads; the folder's ownership pin is checked again before each delete, so the window is between that check and the delete;
   - the journal folder's construction (`containedOutputDir`): its `mkdir` and the re-check after it;
-  - the journal folder's self-ignore file (`ensureSelfIgnore`): its temp write, rename and unlink;
+  - the journal folder's self-ignore file (`ensureSelfIgnore`): its temp write, the link or create that gives it its name, and the unlink of the temp; a `.gitignore` already there is only read;
   - the update stamp (`update-check`, under `~/.claude/coal/coalhearth/`): the temp create, the rename by name that replaces the stamp, and the removal of the old stamp by name;
   - the Antigravity marker (`ag-pre-invocation`): its mkdir, its write, and its sweep's unlink, all under `os.tmpdir()`;
   - the configure lock (`configure.mjs`, `<file>.lock`): its create, its release, and the removal of one left behind, all by name;

@@ -50,8 +50,8 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { ResumeEngine } = require('../lib/resume-engine.js');
-const { findWorkspaceRoot } = require('../lib/contained-dir.js');
+const { ResumeEngine, READ_ONLY_NOTE } = require('../lib/resume-engine.js');
+const { findWorkspaceRoot, selfIgnoreWarning } = require('../lib/contained-dir.js');
 const { loadConfig } = require('../lib/load-config.js');
 const { firstString } = require('../lib/journal-step.js');
 
@@ -240,21 +240,23 @@ function main() {
   // a REAL project existing here (hooks-safety.md §8): a stray/no-project cwd is silent and
   // expected (containedOutputDir's own auto-anchor already refused it, same as the CC hook) —
   // only warn when there IS a project and its journal dir is still blocked.
-  if (!engine.outputDir && findWorkspaceRoot(process.cwd())) {
-    emit('[CoalHearth] Cannot create the journal directory (.claude/coalhearth) — a file may be occupying that path. Warm-resume protection is OFF until it is cleared.');
-    return;
-  }
-  if (!engine.outputDir) return; // no real project here -> nothing to resume, stay silent
+  // The warning and a block read from a folder that is only read leave in ONE emit: two objects are not an answer.
+  const blocked = !engine.outputDir && findWorkspaceRoot(process.cwd());
+  const warning = blocked ? (selfIgnoreWarning() || '[CoalHearth] Cannot create the journal directory (.claude/coalhearth) — a file may be occupying that path. Warm-resume protection is OFF until it is cleared.') : '';
+  if (blocked && !engine.readDir) { emit(warning); return; }
+  if (!engine.outputDir && !engine.readDir) return; // no real project here -> nothing to resume, stay silent
 
   const aborted = engine.detectAbortedSession();
   const aside = engine.asideNote; // a journal that could not be used: said with the recovery block, or alone
-  const sayAside = () => { if (aside) emit(aside); };
+  const say = (...parts) => { const text = parts.filter(Boolean).join('\n'); if (text) emit(text); };
+  const sayAside = () => say(warning, aside);
   if (!aborted) { sayAside(); return; } // nothing to resume (the once-per-session check still ran)
 
   // Scoped resume-time orphan sweep (MEMORY.md Incident B) — same as the CC adapter:
   // no argument, so the delete path anchors to the resolved project root rather than a
   // drifted cwd (hooks-safety.md §8). The entry chdir already put us in the workspace.
-  try {
+  // No sweep in a folder that is only read: the start that can mark does it.
+  if (engine.outputDir) try {
     aborted._orphanSweep = engine.sweepOrphans();
   } catch {
     // fail-silent: a failed sweep never blocks the resume
@@ -282,9 +284,9 @@ function main() {
     prompt += '\n> ⚠️ Could not persist the once-per-session marker (the temp write failed, or the marker folder was refused: not this user\'s own, open to others, or not a folder). This recovery block may repeat on the next model call.\n';
   }
   if (!markedResumed) {
-    prompt += '\n> ⚠️ Could not mark this session resumed (the journal was not written: the write failed, possibly on a read-only filesystem, or the journal changed since it was read). This recovery block may repeat next session, and the interrupted session\'s file list may bleed into this session\'s journal.\n';
+    prompt += engine.readDir ? READ_ONLY_NOTE : '\n> ⚠️ Could not mark this session resumed (the journal was not written: the write failed, possibly on a read-only filesystem, or the journal changed since it was read). This recovery block may repeat next session, and the interrupted session\'s file list may bleed into this session\'s journal.\n';
   }
-  emit(aside ? prompt + '\n' + aside : prompt);
+  say(warning, prompt, aside);
 }
 
 try {

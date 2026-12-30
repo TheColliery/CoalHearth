@@ -10,7 +10,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { oneLine } = require('./one-line.js');
-const { containedOutputDir, findWorkspaceRoot, anchorRoot, makePinCheck } = require('./contained-dir.js');
+const { containedOutputDir, findWorkspaceRoot, anchorRoot, makePinCheck, selfIgnoreRefused } = require('./contained-dir.js');
 const { readRepoFileBounded, isContained, MAX_CONFIG_BYTES } = require('./repo-fs.js');
 const { claudeBaseDir } = require('./load-config.js');
 // One source of truth for the journal file layout + the atomic writer (H6/H7 one-flock:
@@ -90,7 +90,10 @@ const UNREAD_WORDS = Object.freeze({
 });
 // The same words, and two for a journal whose text was read and cannot be used.
 const UNUSABLE_WORDS = Object.freeze({ ...UNREAD_WORDS, 'not-json': 'not valid JSON', 'not-a-journal': 'not a journal' });
-const wordFor = (why) => (Object.prototype.hasOwnProperty.call(UNUSABLE_WORDS, why) ? UNUSABLE_WORDS[why] : null);
+const wordFor = (why) => (typeof why === 'string' && Object.prototype.hasOwnProperty.call(UNUSABLE_WORDS, why) ? UNUSABLE_WORDS[why] : null);
+
+// Said with a recovery block read from a journal folder that may not be written into.
+const READ_ONLY_NOTE = '\n> ⚠️ The journal was only read, not marked, so this recovery block comes again at each session start until the journal folder can be used.\n';
 
 class ResumeEngine {
   /**
@@ -110,6 +113,9 @@ class ResumeEngine {
     this.recovery = recovery || {};
     this.root = root;
     this.outputDir = containedOutputDir(this.config.outputDirectory, root);
+    // A folder refused at its self-ignore step is read, never written: outputDir stays null, so every writer stays out.
+    this.readDir = this.outputDir ? null : selfIgnoreRefused();
+    this._readPinned = makePinCheck(this.readDir, anchorRoot(root));
     this._pinned = makePinCheck(this.outputDir, anchorRoot(root)); // 08c unit 2 (LOW-A): asked again at every write (mark-resumed, the quarantine copy)
     this._detected = new WeakMap(); // detected journal object -> the raw bytes detectAbortedSession read for it (T-29jw-2: markResumed re-checks them)
     this._journal = null; // built on first use by _lockedJournal()
@@ -130,14 +136,15 @@ class ResumeEngine {
    * @returns {Object|null} the parsed journal, or null if none / not resumable.
    */
   detectAbortedSession() {
-    if (!this.outputDir) return null; // fail-closed: no contained dir -> boot clean
-    const journalPath = path.join(this.outputDir, JOURNAL_FILE);
+    const dir = this.outputDir || this.readDir;
+    if (!dir) return null; // fail-closed: no contained dir -> boot clean
+    const journalPath = path.join(dir, JOURNAL_FILE);
     // 14a (the E2-4 class, READ side): what this returns becomes the SessionStart block the model reads. The pin every write asks is asked before the read: a folder swapped for a link since
     // it was checked returns nothing (boot clean), and nothing is quarantined or marked.
-    if (!this._pinned()) return null;
+    if (!(this.outputDir ? this._pinned : this._readPinned)()) return null;
     // Bounded, contained read (lib/repo-fs.js); a FIFO at the journal path is not waited on. The bytes are read and decoded here;
     // a journal that is there but was not read is set aside, byte for byte, and boot is clean (never read as absent).
-    const j = readJournalBytes(this.outputDir);
+    const j = readJournalBytes(dir);
     if (j.why === 'absent') return null; // no journal -> nothing to resume, boot clean
     let why = j.why;
     let data;
@@ -150,11 +157,12 @@ class ResumeEngine {
       }
     }
     if (why !== null) {
-      this._quarantine(journalPath, j.bytes, why); // there and unusable: kept beside, or left as it is, and said so
+      // In a folder that is only read, no act and no word: the first start that can write there deals with it.
+      if (this.outputDir) this._quarantine(journalPath, j.bytes, why); // there and unusable: kept beside, or left as it is, and said so
       return null;
     }
     if (!RESUMABLE_STATUSES.has(data.status)) return null;
-    this.asideNote = (Array.isArray(data.keptAside) ? data.keptAside.slice(0, KEPT_NAMES.length) : [])
+    this.asideNote = (this.outputDir && Array.isArray(data.keptAside) ? data.keptAside.slice(0, KEPT_NAMES.length) : [])
       .filter((e) => e && KEPT_NAMES.includes(e.file) && wordFor(e.why))
       .map((e) => this._keptNote(e.file, e.why))
       .join('\n');
@@ -491,4 +499,4 @@ Verify the above against the working tree, then continue — or restart the task
   }
 }
 
-module.exports = { ResumeEngine, fence };
+module.exports = { ResumeEngine, fence, READ_ONLY_NOTE };

@@ -8,8 +8,8 @@
 // it never asks anything, so there's no consent step to skip.
 const fs = require('node:fs');
 const path = require('node:path');
-const { ResumeEngine } = require('../lib/resume-engine.js');
-const { findWorkspaceRoot } = require('../lib/contained-dir.js');
+const { ResumeEngine, READ_ONLY_NOTE } = require('../lib/resume-engine.js');
+const { findWorkspaceRoot, selfIgnoreWarning } = require('../lib/contained-dir.js');
 const { readRepoFileBounded, writeTempExclusive, MAX_STAMP_BYTES } = require('../lib/repo-fs.js');
 const { userHome } = require('../lib/user-home.js');
 // Shared with post-tool-use.js — both hooks MUST resolve the journal dir IDENTICALLY
@@ -126,7 +126,7 @@ function main() {
   // and expected (containedOutputDir's own auto-anchor already refused it) — only warn when
   // there IS a project and its journal dir is still blocked, the actionable case.
   if (!engine.outputDir && findWorkspaceRoot(process.cwd())) {
-    console.log('[CoalHearth] Cannot create the journal directory (.claude/coalhearth) — a file may be occupying that path. Warm-resume protection is OFF until it is cleared.' + tail());
+    console.log((selfIgnoreWarning() || '[CoalHearth] Cannot create the journal directory (.claude/coalhearth) — a file may be occupying that path. Warm-resume protection is OFF until it is cleared.') + tail());
   }
 
   const aborted = engine.detectAbortedSession();
@@ -139,7 +139,8 @@ function main() {
     // No argument: the sweep anchors to the resolved project root, the same tree the
     // journal was read from (hooks-safety.md §8 — raw cwd would aim the delete path at
     // a drifted subdir while the journal came from the root).
-    try {
+    // No sweep in a folder that is only read: the start that can mark does it.
+    if (engine.outputDir) try {
       aborted._orphanSweep = engine.sweepOrphans();
     } catch {
       // fail-silent: a failed sweep never blocks the resume
@@ -160,7 +161,7 @@ function main() {
       const markedResumed = engine.markResumed(aborted);
       let out = prompt;
       if (out && !markedResumed) {
-        out += '\n> ⚠️ Could not mark this session resumed (the journal was not written: the write failed, possibly on a read-only filesystem, or the journal changed since it was read). This recovery block may repeat next session.\n';
+        out += engine.readDir ? READ_ONLY_NOTE : '\n> ⚠️ Could not mark this session resumed (the journal was not written: the write failed, possibly on a read-only filesystem, or the journal changed since it was read). This recovery block may repeat next session.\n';
       }
       if (out) console.log(out + tail()); // sanctioned SessionStart context-injection channel (Phoenix #13)
     }

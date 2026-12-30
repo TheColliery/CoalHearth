@@ -800,9 +800,9 @@ test('FB2 construct: a link swapped in between the mkdir and the self-ignore wri
   assert.deepEqual(fs.readdirSync(other), [], 'no self-ignore file in the swap target');
 });
 
-// r29cw BUILD 2: the count moved from 2 to 3 on purpose. A first construction has no .gitignore yet, so the write path runs, and the
-// folder pin is asked again before the self-ignore rename (the third act, after the mkdir check and the check after it).
-test('FB2 construct (control): an ordinary construction asks three times (mkdir, after mkdir, before the self-ignore rename) and still plants the self-ignore file', (t) => {
+// r29cw BUILD 2: a first construction has no .gitignore yet, so the write path runs. Five answers: the check before the mkdir, the one
+// after it, and the pin before the temp, before the link and before the temp's removal.
+test('FB2 construct (control): an ordinary construction asks five times (before and after the mkdir, before the temp, the link and the temp\'s removal) and still plants the self-ignore file', (t) => {
   const root = project(t);
   const folder = path.join(root, '.claude', 'coalhearth');
   fs.mkdirSync(folder, { recursive: true });
@@ -811,23 +811,37 @@ test('FB2 construct (control): an ordinary construction asks three times (mkdir,
   let got;
   try { got = containedOutputDir(undefined, root); } finally { w.restore(); }
   assert.equal(got, folder);
-  assert.equal(w.calls(), 3);
+  assert.equal(w.calls(), 5);
   assert.equal(fs.readFileSync(path.join(folder, '.gitignore'), 'utf8'), '*\n');
 });
 
-// T-29cy-2: the pin asked before the self-ignore rename is the one that refuses a folder swapped at the last moment. Without it the rename goes
-// through the link, finds no temp there, and the final read of the name (through the link) reads absent, which the best-effort rule takes as usable.
-test('FB2 construct: a link swapped in at the third pin (just before the self-ignore rename) is refused: null, and the swap target stays empty', (t) => {
+// T-29cy-2: a folder swapped before anything is written there is refused by the pin asked before the temp.
+test('FB2 construct: a link swapped in at the third pin (just before the temp) is refused: null, and the swap target stays empty', (t) => {
   if (!canLinkDirs(t)) { t.skip('directory symlink/junction not permitted on this volume (' + process.platform + ')'); return; }
   const root = project(t);
   const folder = path.join(root, '.claude', 'coalhearth');
   fs.mkdirSync(folder, { recursive: true });
   const other = mk(t, 'ch-fb2-ign3-');
   const { containedOutputDir } = require('../../lib/contained-dir.js');
-  const w = watchRealpath(folder, { swapBefore: 3, swap: () => swapDirForLink(folder, other) }); // 1 the check before the mkdir, 2 after it, 3 the pin before the self-ignore rename
+  const w = watchRealpath(folder, { swapBefore: 3, swap: () => swapDirForLink(folder, other) }); // 1 the check before the mkdir, 2 after it, 3 the pin before the temp
   let got;
   try { got = containedOutputDir(undefined, root); } finally { w.restore(); }
-  assert.ok(w.swapped(), 'the third answer was asked, i.e. the pin stood before the self-ignore rename');
+  assert.ok(w.swapped(), 'the third answer was asked, i.e. the pin stood before the temp');
+  assert.equal(got, null, 'fail closed: no journal folder this session');
+  assert.deepEqual(fs.readdirSync(other), [], 'no self-ignore file in the swap target');
+});
+
+test('FB2 construct: a link swapped in at the fourth pin (just before the link) is refused: null, and the swap target stays empty', (t) => {
+  if (!canLinkDirs(t)) { t.skip('directory symlink/junction not permitted on this volume (' + process.platform + ')'); return; }
+  const root = project(t);
+  const folder = path.join(root, '.claude', 'coalhearth');
+  fs.mkdirSync(folder, { recursive: true });
+  const other = mk(t, 'ch-fb2-ign4-');
+  const { containedOutputDir } = require('../../lib/contained-dir.js');
+  const w = watchRealpath(folder, { swapBefore: 4, swap: () => swapDirForLink(folder, other) });
+  let got;
+  try { got = containedOutputDir(undefined, root); } finally { w.restore(); }
+  assert.ok(w.swapped(), 'the fourth answer was asked, i.e. a pin stood before the link');
   assert.equal(got, null, 'fail closed: no journal folder this session');
   assert.deepEqual(fs.readdirSync(other), [], 'no self-ignore file in the swap target');
 });
